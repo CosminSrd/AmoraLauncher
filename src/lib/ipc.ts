@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   Account,
+  BackupResult,
   CrashReport,
   DeviceCodePrompt,
   JavaRuntime,
@@ -15,8 +16,10 @@ import type {
   ModrinthMod,
   ModrinthProjectType,
   PersistedState,
+  ScreenshotEntry,
   SystemTelemetry,
   UpdateInfo,
+  WorldEntry,
 } from "./types";
 
 const STORAGE_KEY = "amora_launcher_preview_state_v1";
@@ -87,6 +90,7 @@ const DEFAULT_STATE: PersistedState = {
     customJvmArgs: "",
     selectedJavaPath: null,
     hideOnLaunch: true,
+    discordRpc: true,
     closeOnLaunch: false,
     showSnapshots: false,
     concurrentDownloads: 8,
@@ -573,8 +577,8 @@ export async function launchProfile(profileId?: string): Promise<LaunchPreview> 
 export async function checkForUpdates(): Promise<UpdateInfo> {
   if (isTauri()) return invoke<UpdateInfo>("check_for_updates");
   return {
-    currentVersion: "0.2.0",
-    latestVersion: "0.2.0",
+    currentVersion: "0.2.1",
+    latestVersion: "0.2.1",
     updateAvailable: false,
     releaseNotes: "",
     releaseUrl: "https://github.com/CosminSrd/AmoraLauncher/releases",
@@ -592,6 +596,38 @@ export async function installUpdate(updateInfo: UpdateInfo): Promise<void> {
   }
   if (typeof window !== "undefined") {
     window.open(updateInfo.releaseUrl, "_blank", "noopener,noreferrer");
+  }
+}
+
+export async function listInstanceWorlds(profileId: string): Promise<WorldEntry[]> {
+  if (isTauri()) return invoke<WorldEntry[]>("list_instance_worlds", { profileId });
+  return [];
+}
+
+export async function backupInstanceWorld(
+  profileId: string,
+  worldName: string,
+): Promise<BackupResult> {
+  if (isTauri()) {
+    return invoke<BackupResult>("backup_instance_world", { profileId, worldName });
+  }
+  throw new Error("Los backups .zip funcionan en la aplicación de escritorio.");
+}
+
+export async function listInstanceScreenshots(profileId: string): Promise<ScreenshotEntry[]> {
+  if (isTauri()) return invoke<ScreenshotEntry[]>("list_instance_screenshots", { profileId });
+  return [];
+}
+
+export async function openInstanceSubfolder(
+  profileId: string,
+  subfolder?: string,
+): Promise<void> {
+  if (isTauri()) {
+    await invoke<void>("open_instance_subfolder", {
+      profileId,
+      subfolder: subfolder ?? null,
+    });
   }
 }
 

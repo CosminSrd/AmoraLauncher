@@ -4,7 +4,7 @@ export type OptimizationPreset = "turbo" | "balanced" | "low_resource";
 
 export type ModrinthProjectType = "mod" | "shader" | "resourcepack";
 
-export type NavTab = "play" | "mods" | "settings" | "console";
+export type NavTab = "play" | "mods" | "gallery" | "settings" | "console";
 
 export interface LauncherProfile {
   id: string;
@@ -66,6 +66,7 @@ export interface LauncherSettings {
   customJvmArgs: string;
   selectedJavaPath: string | null;
   hideOnLaunch: boolean;
+  discordRpc: boolean;
   closeOnLaunch: boolean;
   showSnapshots: boolean;
   concurrentDownloads: number;
@@ -138,4 +139,25 @@ export interface CrashReport {
   exitCode: number;
   suspectLine: string | null;
   reportFile: string | null;
+}
+
+export interface WorldEntry {
+  name: string;
+  sizeMb: number;
+  lastModified: string;
+  backupCount: number;
+}
+
+export interface BackupResult {
+  fileName: string;
+  fullPath: string;
+  sizeMb: number;
+}
+
+export interface ScreenshotEntry {
+  fileName: string;
+  fullPath: string;
+  sizeKb: number;
+  takenAt: string;
+  dataUrl: string;
 }

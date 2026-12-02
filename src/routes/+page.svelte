@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import AccountModal from "$lib/components/AccountModal.svelte";
   import ConsoleView from "$lib/components/ConsoleView.svelte";
+  import GalleryView from "$lib/components/GalleryView.svelte";
   import ModsView from "$lib/components/ModsView.svelte";
   import PlayView from "$lib/components/PlayView.svelte";
   import SettingsView from "$lib/components/SettingsView.svelte";
@@ -233,6 +234,8 @@
           profile={activeProfile}
           onUpdateProfile={(updated) => handleUpsertProfile(updated, true)}
         />
+      {:else if activeTab === "gallery"}
+        <GalleryView profile={activeProfile} />
       {:else if activeTab === "settings"}
         <SettingsView
           settings={appState.settings}

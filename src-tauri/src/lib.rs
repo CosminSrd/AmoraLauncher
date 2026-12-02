@@ -1,7 +1,9 @@
 pub mod auth;
 pub mod crash;
+pub mod discord;
 pub mod downloader;
 pub mod launcher;
+pub mod media;
 pub mod minecraft;
 pub mod models;
 pub mod system;
@@ -13,9 +15,11 @@ use auth::{
     request_microsoft_device_code,
 };
 use launcher::{build_launch_preview, run_launch_pipeline, AppState, PersistedState};
+use media::{create_world_backup, list_screenshots, list_worlds, open_instance_folder};
 use models::{
-    Account, DeviceCodePrompt, JavaRuntime, LaunchPreview, LauncherProfile, LauncherSettings,
-    McVersionEntry, Modloader, ModrinthMod, SystemTelemetry, UpdateInfo,
+    Account, BackupResult, DeviceCodePrompt, JavaRuntime, LaunchPreview, LauncherProfile,
+    LauncherSettings, McVersionEntry, Modloader, ModrinthMod, ScreenshotEntry, SystemTelemetry,
+    UpdateInfo, WorldEntry,
 };
 use system::{collect_system_telemetry, detect_java_runtimes};
 use tauri::{AppHandle, State};
@@ -136,6 +140,7 @@ fn save_settings(
     settings: LauncherSettings,
     state: State<'_, AppState>,
 ) -> Result<LauncherSettings, String> {
+    let discord_on = settings.discord_rpc;
     {
         let mut guard = state
             .inner
@@ -144,6 +149,7 @@ fn save_settings(
         guard.settings = settings.clone();
     }
     state.save()?;
+    state.discord.set_enabled(discord_on);
     Ok(settings)
 }
 
@@ -269,6 +275,49 @@ async fn install_update(
     apply_self_update(app, client, update_info).await
 }
 
+#[tauri::command]
+async fn list_instance_worlds(
+    profile_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<WorldEntry>, String> {
+    let data_dir = state.data_dir.clone();
+    tokio::task::spawn_blocking(move || list_worlds(&data_dir, &profile_id))
+        .await
+        .map_err(|e| format!("Error listando mundos: {}", e))
+}
+
+#[tauri::command]
+async fn backup_instance_world(
+    profile_id: String,
+    world_name: String,
+    state: State<'_, AppState>,
+) -> Result<BackupResult, String> {
+    let data_dir = state.data_dir.clone();
+    tokio::task::spawn_blocking(move || create_world_backup(&data_dir, &profile_id, &world_name))
+        .await
+        .map_err(|e| format!("Error creando backup: {}", e))?
+}
+
+#[tauri::command]
+async fn list_instance_screenshots(
+    profile_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<ScreenshotEntry>, String> {
+    let data_dir = state.data_dir.clone();
+    tokio::task::spawn_blocking(move || list_screenshots(&data_dir, &profile_id))
+        .await
+        .map_err(|e| format!("Error cargando screenshots: {}", e))
+}
+
+#[tauri::command]
+fn open_instance_subfolder(
+    profile_id: String,
+    subfolder: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    open_instance_folder(&state.data_dir, &profile_id, subfolder.as_deref())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app_state = AppState::init();
@@ -292,7 +341,11 @@ pub fn run() {
             preview_launch_command,
             launch_profile,
             check_for_updates,
-            install_update
+            install_update,
+            list_instance_worlds,
+            backup_instance_world,
+            list_instance_screenshots,
+            open_instance_subfolder
         ])
         .run(tauri::generate_context!())
         .expect("error while running AmoraLauncher");

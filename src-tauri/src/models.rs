@@ -120,6 +120,8 @@ pub struct LauncherSettings {
     pub selected_java_path: Option<String>,
     #[serde(default = "default_true")]
     pub hide_on_launch: bool,
+    #[serde(default = "default_true")]
+    pub discord_rpc: bool,
     #[serde(default)]
     pub close_on_launch: bool,
     pub show_snapshots: bool,
@@ -134,6 +136,7 @@ impl Default for LauncherSettings {
             custom_jvm_args: String::new(),
             selected_java_path: None,
             hide_on_launch: true,
+            discord_rpc: true,
             close_on_launch: false,
             show_snapshots: false,
             concurrent_downloads: 8,
@@ -216,4 +219,31 @@ pub struct CrashReport {
     pub exit_code: i32,
     pub suspect_line: Option<String>,
     pub report_file: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldEntry {
+    pub name: String,
+    pub size_mb: f64,
+    pub last_modified: String,
+    pub backup_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupResult {
+    pub file_name: String,
+    pub full_path: String,
+    pub size_mb: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenshotEntry {
+    pub file_name: String,
+    pub full_path: String,
+    pub size_kb: u64,
+    pub taken_at: String,
+    pub data_url: String,
 }

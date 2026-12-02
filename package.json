@@ -1,6 +1,6 @@
 {
   "name": "amora-launcher",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Launcher de Minecraft ultraligero y optimizado construido con Tauri v2 (Rust) y Svelte 5",
   "type": "module",
   "scripts": {

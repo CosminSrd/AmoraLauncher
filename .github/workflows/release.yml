@@ -6,7 +6,7 @@ on:
       tag:
         description: "Versión de la release en GitHub (ej. v0.1.1, v0.2.0)"
         required: false
-        default: "v0.2.0"
+        default: "v0.2.1"
   push:
     tags:
       - "v*"
@@ -30,7 +30,7 @@ jobs:
             if ("${{ github.ref_name }}" -like "v*") {
               $tag = "${{ github.ref_name }}"
             } else {
-              $tag = "v0.2.0"
+              $tag = "v0.2.1"
             }
           }
           $ver = $tag.TrimStart('v', 'V')
@@ -95,7 +95,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:TAG
-          $notes = "### AmoraLauncher $tag (Windows x64)`n`n- **Selector completo hasta 1.8.9**: Todas las versiones oficiales desde la más reciente hasta `1.8.9` disponibles manualmente.`n- **Instalador real de NeoForge y Forge**: Descarga y parchea automáticamente NeoForge y Forge en segundo plano.`n- **Shaders y Resource Packs (Modrinth)**: Pestaña dedicada con Auto-Iris para shaders en `shaderpacks/`. `n- **Avatar real de tu Skin + Login Microsoft / Xbox Live completo**: Cabeza real de tu skin y cadena completa OAuth → Xbox Live → XSTS → Minecraft con renovación automática.`n- **Analizador de Crashes en español**: Diagnóstico instantáneo de errores de RAM, Java, dependencias faltantes, Mixin y OpenGL."
+          $notes = "### AmoraLauncher $tag (Windows x64)`n`n- **Backups de Mundos en .zip (1 clic)**: Pestaña Mundos para comprimir cualquier mundo en `backups/` y abrir la carpeta en Explorer.`n- **Galería de Screenshots**: Vista en cuadrícula con zoom y botón de copiar imagen al portapapeles.`n- **Discord Rich Presence nativo en Rust**: Muestra en Discord tu versión, modloader y tiempo de partida (activable en Recursos)."
           gh release view $tag > $null 2>&1
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag dist-exe/*.exe --clobber

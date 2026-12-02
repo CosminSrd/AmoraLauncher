@@ -232,6 +232,20 @@
             updateField("hideOnLaunch", (e.currentTarget as HTMLInputElement).checked)}
         />
       </label>
+
+      <label class="toggle-row" for="toggle-discord-rpc">
+        <div>
+          <strong>Discord Rich Presence</strong>
+          <span>Muestra en tu perfil de Discord la versión, el modloader y el tiempo de partida (nativo en Rust, 0% consumo).</span>
+        </div>
+        <input
+          id="toggle-discord-rpc"
+          type="checkbox"
+          checked={settings.discordRpc}
+          onchange={(e) =>
+            updateField("discordRpc", (e.currentTarget as HTMLInputElement).checked)}
+        />
+      </label>
     </article>
 
     <!-- Auto-Updater Section -->
@@ -240,7 +254,7 @@
         <div>
           <h2>Actualizador Automático</h2>
           <p class="panel-hint">
-            Versión instalada: <strong class="mono">v{updateInfo?.currentVersion ?? "0.2.0"}</strong>
+            Versión instalada: <strong class="mono">v{updateInfo?.currentVersion ?? "0.2.1"}</strong>
             {#if updateInfo?.updateAvailable}
               · <span class="badge badge-emerald">v{updateInfo.latestVersion} disponible</span>
             {:else if updateInfo}

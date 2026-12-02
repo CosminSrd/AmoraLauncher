@@ -101,6 +101,7 @@ pub struct AppState {
     pub inner: Mutex<PersistedState>,
     pub http: reqwest::Client,
     pub data_dir: PathBuf,
+    pub discord: crate::discord::DiscordRpcManager,
 }
 
 impl AppState {
@@ -125,8 +126,10 @@ impl AppState {
             }
         }
 
+        let discord_enabled = loaded.settings.discord_rpc;
+
         let http = reqwest::Client::builder()
-            .user_agent("CosminSrd/AmoraLauncher/0.2.0 (https://github.com/CosminSrd/AmoraLauncher)")
+            .user_agent("CosminSrd/AmoraLauncher/0.2.1 (https://github.com/CosminSrd/AmoraLauncher)")
             .connect_timeout(Duration::from_secs(15))
             .read_timeout(Duration::from_secs(60))
             .build()
@@ -136,6 +139,7 @@ impl AppState {
             inner: Mutex::new(loaded),
             http,
             data_dir: base_dir,
+            discord: crate::discord::DiscordRpcManager::new(discord_enabled),
         }
     }
 
@@ -351,6 +355,18 @@ pub async fn run_launch_pipeline(
             );
             emit_progress(&app, "Minecraft en ejecución", 100, false);
 
+            if let Some(state) = app.try_state::<AppState>() {
+                let loader_label = match profile.loader {
+                    Modloader::Fabric => "Fabric",
+                    Modloader::NeoForge => "NeoForge",
+                    Modloader::Forge => "Forge",
+                    Modloader::Vanilla => "Vanilla",
+                };
+                state
+                    .discord
+                    .set_playing(&profile.mc_version, loader_label, &profile.name);
+            }
+
             let captured_logs = Arc::new(Mutex::new(Vec::<String>::with_capacity(256)));
 
             let stdout_task = child.stdout.take().map(|stdout| {
@@ -421,6 +437,10 @@ pub async fn run_launch_pipeline(
                     let _ = win.set_focus();
                     let _ = win.set_always_on_top(false);
                 }
+            }
+
+            if let Some(state) = app.try_state::<AppState>() {
+                state.discord.set_idle();
             }
 
             emit_progress(&app, "Listo", 0, false);

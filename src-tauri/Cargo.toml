@@ -1,6 +1,6 @@
 [package]
 name = "amora-launcher"
-version = "0.2.0"
+version = "0.2.1"
 description = "Ultra-lightweight optimized Minecraft launcher powered by Rust & Tauri v2"
 authors = ["CosminSrd"]
 edition = "2024"
@@ -25,6 +25,8 @@ dirs = "6"
 md-5 = "0.10"
 sha1 = "0.10"
 sha2 = "0.10"
+base64 = "0.22"
+discord-rich-presence = "0.2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 flate2 = "1.0"
 tar = "0.4"
