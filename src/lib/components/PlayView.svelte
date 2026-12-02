@@ -85,7 +85,7 @@
       name: cleanName,
       mcVersion: draftVersion,
       loader: draftLoader,
-      loaderVersion: draftLoader === "fabric" ? "0.16.10" : null,
+      loaderVersion: null,
       optimization: draftOpt,
       bundlePerfMods: draftLoader !== "vanilla",
       installedMods:

@@ -30,7 +30,7 @@ const DEFAULT_STATE: PersistedState = {
       name: "1.21.4 · Ultra Optimizado",
       mcVersion: "1.21.4",
       loader: "fabric",
-      loaderVersion: "0.16.10",
+      loaderVersion: null,
       optimization: "turbo",
       bundlePerfMods: true,
       installedMods: [

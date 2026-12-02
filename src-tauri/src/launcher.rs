@@ -39,7 +39,7 @@ impl Default for PersistedState {
                 name: "1.21.4 · Ultra Optimizado".into(),
                 mc_version: "1.21.4".into(),
                 loader: Modloader::Fabric,
-                loader_version: Some("0.16.10".into()),
+                loader_version: None,
                 optimization: OptimizationPreset::Turbo,
                 bundle_perf_mods: true,
                 installed_mods: vec![
@@ -102,10 +102,17 @@ impl AppState {
         let _ = std::fs::create_dir_all(base_dir.join("instances"));
 
         let state_file = base_dir.join("state.json");
-        let loaded = std::fs::read_to_string(&state_file)
+        let mut loaded = std::fs::read_to_string(&state_file)
             .ok()
             .and_then(|raw| serde_json::from_str::<PersistedState>(&raw).ok())
             .unwrap_or_default();
+
+        // Migrate any old pinned Fabric 0.16.10 to None so latest Fabric Loader (ASM Java 25+) is resolved
+        for prof in &mut loaded.profiles {
+            if prof.loader_version.as_deref() == Some("0.16.10") {
+                prof.loader_version = None;
+            }
+        }
 
         let http = reqwest::Client::builder()
             .user_agent("CosminSrd/AmoraLauncher/0.1.0 (https://github.com/CosminSrd/AmoraLauncher)")
@@ -289,6 +296,7 @@ pub async fn run_launch_pipeline(
         format!("{} ({} argumentos)", prepared.java_bin, prepared.full_args.len()),
     );
 
+    #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
     let mut std_cmd = std::process::Command::new(&prepared.java_bin);
     #[cfg(target_os = "windows")]
     {

@@ -261,13 +261,11 @@ pub async fn ensure_java_runtime(
         return Ok(bin.to_string_lossy().to_string());
     }
 
-    // 2. Check system-installed Java runtimes
+    // 2. Check system-installed Java runtimes for an exact major version match
+    // (avoids running Java 17/21 modded instances on Java 25+ where ASM/Mixin rejects class version 69)
     let runtimes = detect_java_runtimes();
     if let Some(exact) = runtimes.iter().find(|r| r.major == required_major) {
         return Ok(exact.path.clone());
-    }
-    if let Some(newer) = runtimes.iter().find(|r| r.major >= required_major) {
-        return Ok(newer.path.clone());
     }
 
     // 3. Auto-download portable Eclipse Temurin JRE from Adoptium API v3

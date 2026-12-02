@@ -51,18 +51,18 @@ pub fn required_java_for_mc(mc_version: &str) -> u32 {
         .collect();
 
     match parts.as_slice() {
-        // 26.x+ new Mojang year-based versioning or 1.20.5+ / 1.21+ -> Java 21
+        // 26.x+ Mojang year-based versioning -> Java 25 (class file version 69)
+        [major, ..] if *major >= 26 => 25,
         [major, ..] if *major >= 21 => 21,
+        // 1.20.5+ and 1.21.x -> Java 21
         [1, minor, patch] if *minor > 20 || (*minor == 20 && *patch >= 5) => 21,
         [1, minor] if *minor >= 21 => 21,
-        // 1.18 to 1.20.4 -> Java 17
-        [1, minor, ..] if *minor >= 18 => 17,
-        // 1.17 -> Java 16/17
-        [1, 17, ..] => 17,
+        // 1.17 to 1.20.4 -> Java 17
+        [1, minor, ..] if *minor >= 17 => 17,
         // 1.16.5 and older -> Java 8
         [1, ..] => 8,
-        // Snapshots default to Java 21
-        _ => 21,
+        // Modern snapshots default to Java 25
+        _ => 25,
     }
 }
 
@@ -276,6 +276,7 @@ mod tests {
 
     #[test]
     fn maps_mc_versions_to_correct_java() {
+        assert_eq!(required_java_for_mc("26.3"), 25);
         assert_eq!(required_java_for_mc("1.21.4"), 21);
         assert_eq!(required_java_for_mc("1.20.6"), 21);
         assert_eq!(required_java_for_mc("1.20.4"), 17);

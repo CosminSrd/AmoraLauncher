@@ -32,10 +32,17 @@ struct ManifestVersionEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct MojangJavaVersion {
+    major_version: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct MojangVersionJson {
     id: String,
     #[serde(rename = "type")]
     version_type: Option<String>,
+    java_version: Option<MojangJavaVersion>,
     main_class: String,
     minecraft_arguments: Option<String>,
     arguments: Option<MojangArguments>,
@@ -508,8 +515,15 @@ where
         .await
         .map_err(|e| format!("Error creando carpeta natives: {}", e))?;
 
-    // 1. Ensure compatible Java runtime (system or auto-downloaded Adoptium Temurin JRE)
-    let required_java = required_java_for_mc(&profile.mc_version);
+    // 1. Fetch Vanilla version metadata first so we know Mojang's exact required Java major version
+    let vanilla = fetch_or_load_vanilla_json(client, data_dir, &profile.mc_version).await?;
+    let required_java = vanilla
+        .java_version
+        .as_ref()
+        .map(|j| j.major_version)
+        .unwrap_or_else(|| required_java_for_mc(&profile.mc_version));
+
+    // 2. Ensure exact compatible Java runtime (system or auto-downloaded Adoptium Temurin JRE)
     stage(
         &format!("Verificando runtime Java {}...", required_java),
         14,
@@ -522,18 +536,15 @@ where
     )
     .await?;
 
-    // 2. Fetch Vanilla version metadata (+ Fabric profile when selected)
-    let vanilla = fetch_or_load_vanilla_json(client, data_dir, &profile.mc_version).await?;
+    // 3. Resolve latest stable Fabric Loader profile when Fabric is selected
     let maybe_fabric = if profile.loader == Modloader::Fabric {
         stage("Resolviendo cargador Fabric Meta...", 20);
+        let pinned = profile
+            .loader_version
+            .as_deref()
+            .filter(|v| *v != "0.16.10");
         Some(
-            fetch_or_load_fabric_json(
-                client,
-                data_dir,
-                &profile.mc_version,
-                profile.loader_version.as_deref(),
-            )
-            .await?,
+            fetch_or_load_fabric_json(client, data_dir, &profile.mc_version, pinned).await?,
         )
     } else {
         None
