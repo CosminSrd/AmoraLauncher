@@ -1,0 +1,370 @@
+use crate::system::detect_java_runtimes;
+use flate2::read::GzDecoder;
+use futures_util::StreamExt;
+use sha1::{Digest, Sha1};
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use tokio::io::AsyncWriteExt;
+use tokio::sync::Semaphore;
+
+#[derive(Debug, Clone)]
+pub struct DownloadItem {
+    pub url: String,
+    pub dest: PathBuf,
+    pub sha1: Option<String>,
+}
+
+/// Checks if a file exists on disk and (when an expected SHA-1 is given) matches its digest.
+pub fn is_file_valid(path: &Path, expected_sha1: Option<&str>) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() == 0 {
+        return false;
+    }
+    let Some(expected) = expected_sha1.filter(|s| !s.is_empty()) else {
+        return true;
+    };
+
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let mut hasher = Sha1::new();
+    let mut buf = [0u8; 32 * 1024];
+    loop {
+        let Ok(n) = file.read(&mut buf) else {
+            return false;
+        };
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let hex = format!("{:x}", hasher.finalize());
+    hex.eq_ignore_ascii_case(expected)
+}
+
+#[derive(Debug, Clone)]
+pub struct BatchDownloadStats {
+    pub downloaded: usize,
+    pub cached: usize,
+}
+
+/// Filters already-cached files and downloads missing items in parallel with bounded concurrency,
+/// atomic `.part` file writes, and SHA-1 integrity verification.
+pub async fn download_parallel<F>(
+    client: &reqwest::Client,
+    items: Vec<DownloadItem>,
+    concurrency: usize,
+    on_progress: F,
+) -> Result<BatchDownloadStats, String>
+where
+    F: Fn(usize, usize) + Send + Sync + 'static,
+{
+    if items.is_empty() {
+        return Ok(BatchDownloadStats {
+            downloaded: 0,
+            cached: 0,
+        });
+    }
+
+    // Check local cache in a blocking thread so thousands of stat/hash checks don't stall async tasks
+    let pending_check = tokio::task::spawn_blocking(move || {
+        let mut to_download = Vec::new();
+        let mut cached = 0usize;
+        for item in items {
+            if is_file_valid(&item.dest, item.sha1.as_deref()) {
+                cached += 1;
+            } else {
+                to_download.push(item);
+            }
+        }
+        (to_download, cached)
+    })
+    .await
+    .map_err(|e| format!("Error verificando caché local: {}", e))?;
+
+    let (missing, cached) = pending_check;
+    let total_missing = missing.len();
+    if total_missing == 0 {
+        on_progress(0, 0);
+        return Ok(BatchDownloadStats {
+            downloaded: 0,
+            cached,
+        });
+    }
+
+    let sem = Arc::new(Semaphore::new(concurrency.clamp(2, 24)));
+    let completed = Arc::new(AtomicUsize::new(0));
+    let progress_cb = Arc::new(on_progress);
+
+    let mut handles = Vec::with_capacity(total_missing);
+    for item in missing {
+        let sem_clone = Arc::clone(&sem);
+        let client_clone = client.clone();
+        let completed_clone = Arc::clone(&completed);
+        let cb_clone = Arc::clone(&progress_cb);
+
+        handles.push(tokio::spawn(async move {
+            let _permit = sem_clone
+                .acquire()
+                .await
+                .map_err(|_| "Semáforo de descargas cerrado".to_string())?;
+
+            download_single_with_retry(&client_clone, &item, 3).await?;
+
+            let done = completed_clone.fetch_add(1, Ordering::Relaxed) + 1;
+            if done == total_missing || done % 15 == 0 || total_missing < 30 {
+                cb_clone(done, total_missing);
+            }
+            Ok::<(), String>(())
+        }));
+    }
+
+    for handle in handles {
+        let res = handle
+            .await
+            .map_err(|e| format!("Fallo en tarea de descarga: {}", e))?;
+        res?;
+    }
+
+    Ok(BatchDownloadStats {
+        downloaded: total_missing,
+        cached,
+    })
+}
+
+async fn download_single_with_retry(
+    client: &reqwest::Client,
+    item: &DownloadItem,
+    attempts: u8,
+) -> Result<(), String> {
+    let mut last_err = String::new();
+    for attempt in 1..=attempts {
+        match download_single_once(client, item).await {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = e;
+                if attempt < attempts {
+                    tokio::time::sleep(std::time::Duration::from_millis(250 * u64::from(attempt)))
+                        .await;
+                }
+            }
+        }
+    }
+    Err(last_err)
+}
+
+async fn download_single_once(client: &reqwest::Client, item: &DownloadItem) -> Result<(), String> {
+    if let Some(parent) = item.dest.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("Error creando carpeta {:?}: {}", parent, e))?;
+    }
+
+    let resp = client
+        .get(&item.url)
+        .send()
+        .await
+        .map_err(|e| format!("Error descargando {}: {}", item.url, e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {} al descargar {}", resp.status(), item.url));
+    }
+
+    let tmp_path = item.dest.with_extension("amora.part");
+    let mut file = tokio::fs::File::create(&tmp_path)
+        .await
+        .map_err(|e| format!("No se pudo escribir {:?}: {}", tmp_path, e))?;
+
+    let mut hasher = Sha1::new();
+    let mut stream = resp.bytes_stream();
+
+    while let Some(chunk_res) = stream.next().await {
+        let chunk =
+            chunk_res.map_err(|e| format!("Corte de red descargando {}: {}", item.url, e))?;
+        hasher.update(&chunk);
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| format!("Error guardando {:?}: {}", tmp_path, e))?;
+    }
+    file.flush()
+        .await
+        .map_err(|e| format!("Error vaciando buffer {:?}: {}", tmp_path, e))?;
+    drop(file);
+
+    if let Some(expected) = item.sha1.as_deref().filter(|s| !s.is_empty()) {
+        let actual = format!("{:x}", hasher.finalize());
+        if !actual.eq_ignore_ascii_case(expected) {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return Err(format!(
+                "SHA-1 inválido en {:?} (esperado {}, recibido {})",
+                item.dest, expected, actual
+            ));
+        }
+    }
+
+    tokio::fs::rename(&tmp_path, &item.dest)
+        .await
+        .map_err(|e| format!("Error moviendo archivo descargado {:?}: {}", item.dest, e))
+}
+
+/// Extracts native shared libraries (.so / .dll / .dylib) from legacy classifier JARs into `natives_dir`.
+pub fn extract_natives_jar(jar_path: &Path, natives_dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(natives_dir)
+        .map_err(|e| format!("No se pudo crear carpeta natives: {}", e))?;
+
+    let file =
+        File::open(jar_path).map_err(|e| format!("No se pudo abrir {:?}: {}", jar_path, e))?;
+    let mut archive =
+        zip::ZipArchive::new(file).map_err(|e| format!("JAR nativo inválido {:?}: {}", jar_path, e))?;
+
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("Error leyendo entrada ZIP: {}", e))?;
+        let name = entry.name().to_string();
+        if entry.is_dir() || name.starts_with("META-INF/") || name.ends_with(".git") || name.ends_with(".sha1") {
+            continue;
+        }
+        let Some(file_name) = Path::new(&name).file_name() else {
+            continue;
+        };
+        let out_path = natives_dir.join(file_name);
+        let mut out_file = File::create(&out_path)
+            .map_err(|e| format!("Error extrayendo nativo {:?}: {}", out_path, e))?;
+        std::io::copy(&mut entry, &mut out_file)
+            .map_err(|e| format!("Error copiando nativo {:?}: {}", out_path, e))?;
+    }
+    Ok(())
+}
+
+/// Finds a compatible local Java binary or automatically provisions a portable Eclipse Temurin JRE.
+pub async fn ensure_java_runtime(
+    client: &reqwest::Client,
+    data_dir: &Path,
+    required_major: u32,
+    preferred_path: Option<&str>,
+) -> Result<String, String> {
+    if let Some(custom) = preferred_path.filter(|p| !p.trim().is_empty()) {
+        if Path::new(custom).exists() {
+            return Ok(custom.to_string());
+        }
+    }
+
+    // 1. Check portable runtimes previously downloaded by AmoraLauncher
+    let portable_root = data_dir.join("runtimes").join(format!("java-{}", required_major));
+    if let Some(bin) = find_java_in_dir(&portable_root) {
+        return Ok(bin.to_string_lossy().to_string());
+    }
+
+    // 2. Check system-installed Java runtimes
+    let runtimes = detect_java_runtimes();
+    if let Some(exact) = runtimes.iter().find(|r| r.major == required_major) {
+        return Ok(exact.path.clone());
+    }
+    if let Some(newer) = runtimes.iter().find(|r| r.major >= required_major) {
+        return Ok(newer.path.clone());
+    }
+
+    // 3. Auto-download portable Eclipse Temurin JRE from Adoptium API v3
+    let os = match std::env::consts::OS {
+        "windows" => "windows",
+        "macos" => "mac",
+        _ => "linux",
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "aarch64",
+        "x86" => "x32",
+        _ => "x64",
+    };
+
+    let url = format!(
+        "https://api.adoptium.net/v3/binary/latest/{}/ga/{}/{}/jre/hotspot/normal/eclipse",
+        required_major, os, arch
+    );
+
+    std::fs::create_dir_all(&portable_root)
+        .map_err(|e| format!("Error creando carpeta de runtime Java: {}", e))?;
+
+    let archive_ext = if os == "windows" { "zip" } else { "tar.gz" };
+    let archive_path = portable_root.join(format!("temurin-jre.{}", archive_ext));
+
+    download_single_with_retry(
+        client,
+        &DownloadItem {
+            url,
+            dest: archive_path.clone(),
+            sha1: None,
+        },
+        2,
+    )
+    .await?;
+
+    let extract_root = portable_root.clone();
+    let archive_for_extract = archive_path.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        if archive_ext == "zip" {
+            let f = File::open(&archive_for_extract).map_err(|e| e.to_string())?;
+            let mut zip = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
+            for i in 0..zip.len() {
+                let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
+                let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+                    continue;
+                };
+                let target = extract_root.join(rel);
+                if entry.is_dir() {
+                    let _ = std::fs::create_dir_all(&target);
+                } else {
+                    if let Some(p) = target.parent() {
+                        let _ = std::fs::create_dir_all(p);
+                    }
+                    let mut out = File::create(&target).map_err(|e| e.to_string())?;
+                    std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+                    let _ = out.flush();
+                }
+            }
+        } else {
+            let f = File::open(&archive_for_extract).map_err(|e| e.to_string())?;
+            let gz = GzDecoder::new(f);
+            let mut tar = tar::Archive::new(gz);
+            tar.unpack(&extract_root).map_err(|e| e.to_string())?;
+        }
+        let _ = std::fs::remove_file(&archive_for_extract);
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Error descomprimiendo Java portable: {}", e))??;
+
+    find_java_in_dir(&portable_root)
+        .map(|p| p.to_string_lossy().to_string())
+        .ok_or_else(|| "No se encontró el binario java tras descomprimir Temurin JRE".to_string())
+}
+
+fn find_java_in_dir(root: &Path) -> Option<PathBuf> {
+    let exe = if cfg!(target_os = "windows") {
+        "java.exe"
+    } else {
+        "java"
+    };
+    let direct = root.join("bin").join(exe);
+    if direct.exists() {
+        return Some(direct);
+    }
+    let entries = std::fs::read_dir(root).ok()?;
+    for entry in entries.flatten() {
+        let sub = entry.path();
+        let candidate = sub.join("bin").join(exe);
+        if candidate.exists() {
+            return Some(candidate);
+        }
+        let mac_candidate = sub.join("Contents/Home/bin").join(exe);
+        if mac_candidate.exists() {
+            return Some(mac_candidate);
+        }
+    }
+    None
+}

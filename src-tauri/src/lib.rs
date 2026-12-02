@@ -1,5 +1,7 @@
 pub mod auth;
+pub mod downloader;
 pub mod launcher;
+pub mod minecraft;
 pub mod models;
 pub mod system;
 pub mod versions;
@@ -164,7 +166,7 @@ async fn launch_profile(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<LaunchPreview, String> {
-    let (preview, profile) = {
+    let (preview, profile, account, settings) = {
         let mut guard = state
             .inner
             .lock()
@@ -178,19 +180,18 @@ async fn launch_profile(
 
         guard.profiles[idx].last_played = Some("Hace un momento".to_string());
         let profile = guard.profiles[idx].clone();
-        let preview = build_launch_preview(
-            &state.data_dir,
-            &profile,
-            &guard.active_account,
-            &guard.settings,
-        );
-        (preview, profile)
+        let account = guard.active_account.clone();
+        let settings = guard.settings.clone();
+        let preview = build_launch_preview(&state.data_dir, &profile, &account, &settings);
+        (preview, profile, account, settings)
     };
     let _ = state.save();
 
-    let preview_for_task = preview.clone();
+    let http = state.http.clone();
+    let data_dir = state.data_dir.clone();
+
     tokio::spawn(async move {
-        run_launch_pipeline(app, preview_for_task, profile).await;
+        run_launch_pipeline(app, http, data_dir, profile, account, settings).await;
     });
 
     Ok(preview)

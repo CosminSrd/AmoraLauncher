@@ -1,4 +1,5 @@
 use crate::auth::create_offline_account;
+use crate::minecraft::prepare_full_minecraft_launch;
 use crate::models::{
     Account, LaunchPreview, LaunchProgressEvent, LauncherProfile, LauncherSettings, LogEvent,
     Modloader, OptimizationPreset,
@@ -11,7 +12,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command as AsyncCommand;
-use tokio::time::{sleep, Duration};
+use tokio::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,11 +55,11 @@ impl Default for PersistedState {
                 id: "mods-1.20.1".into(),
                 name: "1.20.1 · Modpack Ligero".into(),
                 mc_version: "1.20.1".into(),
-                loader: Modloader::NeoForge,
-                loader_version: Some("47.1.106".into()),
+                loader: Modloader::Fabric,
+                loader_version: None,
                 optimization: OptimizationPreset::Balanced,
                 bundle_perf_mods: true,
-                installed_mods: vec!["ferrite-core".into(), "entityculling".into()],
+                installed_mods: vec!["sodium".into(), "ferrite-core".into(), "entityculling".into()],
                 last_played: None,
             },
             LauncherProfile {
@@ -78,7 +79,10 @@ impl Default for PersistedState {
             active_profile_id: "opt-1.21.4".into(),
             profiles,
             active_account: default_account,
-            settings: LauncherSettings::default(),
+            settings: LauncherSettings {
+                close_on_launch: false,
+                ..LauncherSettings::default()
+            },
         }
     }
 }
@@ -105,7 +109,8 @@ impl AppState {
 
         let http = reqwest::Client::builder()
             .user_agent("CosminSrd/AmoraLauncher/0.1.0 (https://github.com/CosminSrd/AmoraLauncher)")
-            .timeout(Duration::from_secs(12))
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(60))
             .build()
             .unwrap_or_default();
 
@@ -144,7 +149,8 @@ pub fn build_launch_preview(
         .or_else(|| {
             runtimes
                 .iter()
-                .find(|r| r.major >= required_java)
+                .find(|r| r.major == required_java)
+                .or_else(|| runtimes.iter().find(|r| r.major >= required_java))
                 .or_else(|| runtimes.first())
                 .map(|r| r.path.clone())
         })
@@ -224,99 +230,140 @@ fn emit_progress(app: &AppHandle, stage: impl Into<String>, percent: u8, active:
     let _ = app.emit("amora://progress", event);
 }
 
-/// Runs the asynchronous preflight verification, prepares instance directories, validates the Java runtime,
-/// and either launches the local client JAR or runs a safe JVM diagnostic check streaming stdout/stderr live.
-pub async fn run_launch_pipeline(app: AppHandle, preview: LaunchPreview, profile: LauncherProfile) {
-    emit_progress(&app, "Preparando directorio de instancia...", 12, true);
-    let _ = tokio::fs::create_dir_all(PathBuf::from(&preview.instance_dir).join("mods")).await;
+/// Runs the real asynchronous download + verification pipeline and launches the Minecraft JVM process.
+pub async fn run_launch_pipeline(
+    app: AppHandle,
+    http: reqwest::Client,
+    data_dir: PathBuf,
+    profile: LauncherProfile,
+    account: Account,
+    settings: LauncherSettings,
+) {
     emit_log(
         &app,
         "INFO",
         "AmoraCore",
         format!(
-            "Iniciando perfil '{}' (Minecraft {} · {:?})",
-            profile.name, profile.mc_version, profile.loader
+            "Preparando lanzamiento real de '{}' (Minecraft {} · {:?}) para {}",
+            profile.name, profile.mc_version, profile.loader, account.username
         ),
     );
-    sleep(Duration::from_millis(220)).await;
 
-    emit_progress(&app, "Verificando runtime Java y flags GC...", 38, true);
+    let app_for_stage = app.clone();
+    let prepared_res = prepare_full_minecraft_launch(
+        &http,
+        &data_dir,
+        &profile,
+        &account,
+        &settings,
+        move |stage_msg, pct| {
+            emit_progress(&app_for_stage, stage_msg, pct, true);
+        },
+    )
+    .await;
+
+    let prepared = match prepared_res {
+        Ok(p) => p,
+        Err(err) => {
+            emit_log(&app, "WARN", "Downloader", format!("Error preparando juego: {}", err));
+            emit_progress(&app, "Error en descarga", 0, false);
+            return;
+        }
+    };
+
     emit_log(
         &app,
-        "INFO",
-        "JVMOptimizer",
+        "SUCCESS",
+        "Downloader",
         format!(
-            "Ejecutable seleccionado: {} (Java {} recomendado)",
-            preview.executable, preview.required_java_major
+            "Recursos verificados: {} descargados nuevos, {} en caché local SHA-1.",
+            prepared.downloaded_files, prepared.cached_files
         ),
     );
+
+    emit_progress(&app, "Arrancando proceso Minecraft JVM...", 98, true);
     emit_log(
         &app,
         "CMD",
-        "JVMOptimizer",
-        format!(
-            "{} {} {}",
-            preview.executable,
-            preview.jvm_args.join(" "),
-            preview.game_args.join(" ")
-        ),
+        "JVM",
+        format!("{} ({} argumentos)", prepared.java_bin, prepared.full_args.len()),
     );
-    sleep(Duration::from_millis(260)).await;
 
-    if profile.bundle_perf_mods && !profile.installed_mods.is_empty() {
-        emit_progress(&app, "Comprobando stack ligero Modrinth...", 66, true);
-        emit_log(
-            &app,
-            "INFO",
-            "ModManager",
-            format!(
-                "Mods de optimización activos ({}): {}",
-                profile.installed_mods.len(),
-                profile.installed_mods.join(", ")
-            ),
-        );
-        sleep(Duration::from_millis(250)).await;
-    }
-
-    emit_progress(&app, "Validando proceso JVM...", 88, true);
-
-    // Verify Java binary live and stream its real output to the console
-    let mut cmd = AsyncCommand::new(&preview.executable);
-    cmd.arg("-version")
+    let mut cmd = AsyncCommand::new(&prepared.java_bin);
+    cmd.args(&prepared.full_args)
+        .current_dir(&prepared.instance_dir)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 
     match cmd.spawn() {
         Ok(mut child) => {
-            if let Some(stderr) = child.stderr.take() {
-                let mut reader = BufReader::new(stderr).lines();
-                while let Ok(Some(line)) = reader.next_line().await {
-                    emit_log(&app, "INFO", "JavaVM", line);
-                }
-            }
-            let _ = child.wait().await;
             emit_log(
                 &app,
                 "SUCCESS",
                 "AmoraCore",
                 format!(
-                    "Instancia verificada en '{}'. Pipeline listo para descarga de client.jar y librerías Mojang.",
-                    preview.instance_dir
+                    "Proceso de Minecraft iniciado (PID {:?}) en {:?}",
+                    child.id(),
+                    prepared.instance_dir
                 ),
             );
+            emit_progress(&app, "Minecraft en ejecución", 100, false);
+
+            if let Some(stdout) = child.stdout.take() {
+                let app_out = app.clone();
+                tokio::spawn(async move {
+                    let mut lines = BufReader::new(stdout).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        emit_log(&app_out, "INFO", "Minecraft", line);
+                    }
+                });
+            }
+
+            if let Some(stderr) = child.stderr.take() {
+                let app_err = app.clone();
+                tokio::spawn(async move {
+                    let mut lines = BufReader::new(stderr).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        emit_log(&app_err, "WARN", "MinecraftErr", line);
+                    }
+                });
+            }
+
+            if prepared.close_on_launch {
+                let app_exit = app.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(6)).await;
+                    app_exit.exit(0);
+                });
+            }
+
+            match child.wait().await {
+                Ok(status) => {
+                    emit_log(
+                        &app,
+                        "INFO",
+                        "AmoraCore",
+                        format!("Minecraft finalizó con estado: {}", status),
+                    );
+                }
+                Err(e) => {
+                    emit_log(
+                        &app,
+                        "WARN",
+                        "AmoraCore",
+                        format!("Error esperando al proceso de Minecraft: {}", e),
+                    );
+                }
+            }
         }
         Err(err) => {
             emit_log(
                 &app,
                 "WARN",
                 "JavaVM",
-                format!(
-                    "No se pudo invocar '{}': {}. Configura Java {}+ en la pestaña Recursos.",
-                    preview.executable, err, preview.required_java_major
-                ),
+                format!("Fallo al ejecutar '{}': {}", prepared.java_bin, err),
             );
+            emit_progress(&app, "Fallo al iniciar JVM", 0, false);
         }
     }
-
-    emit_progress(&app, "Listo", 100, false);
 }
