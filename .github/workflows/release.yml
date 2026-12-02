@@ -6,7 +6,7 @@ on:
       tag:
         description: "Versión de la release en GitHub (ej. v0.1.1, v0.2.0)"
         required: false
-        default: "v0.2.2"
+        default: "v0.2.3"
   push:
     tags:
       - "v*"
@@ -30,7 +30,7 @@ jobs:
             if ("${{ github.ref_name }}" -like "v*") {
               $tag = "${{ github.ref_name }}"
             } else {
-              $tag = "v0.2.2"
+              $tag = "v0.2.3"
             }
           }
           $ver = $tag.TrimStart('v', 'V')
@@ -95,7 +95,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:TAG
-          $notes = "### AmoraLauncher $tag — Performance & Security Hardening`n`n- **Menor consumo de RAM**: Recorte de Working Set en Windows al ocultar la ventana, telemetría selectiva 20x más rápida, caché de runtimes Java en memoria (<1 ms), screenshots paginados y assets WebP (1.3 MB → 60 KB).`n- **Más rápido**: Cliente HTTP/2 con compresión gzip + brotli, `tcp_nodelay` y pool de conexiones reutilizables.`n- **Más seguro**: Cifrado nativo Windows DPAPI para tokens Microsoft en `state.json`, Content Security Policy (CSP) estricta, HTTPS-only y validación anti-traversal en rutas."
+          $notes = "### AmoraLauncher $tag — Aislamiento automático de Mods por Modloader`n`n- **Cambio instantáneo entre Fabric, Forge, NeoForge y Vanilla sin crashes**: Antes de iniciar Minecraft, Amora inspecciona cada `.jar` (`fabric.mod.json` vs `mods.toml`), limpia los mods incompatibles de otro loader/versión y guarda tus mods manuales en `mods-by-loader/<loader>/` restaurándolos automáticamente al volver.`n- **Sincronización real al desactivar mods**: Desactivar un mod en la pestaña Mods elimina automáticamente su `.jar` de la carpeta `mods/`."
           gh release view $tag > $null 2>&1
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag dist-exe/*.exe --clobber

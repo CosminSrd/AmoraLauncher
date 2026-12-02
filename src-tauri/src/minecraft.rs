@@ -1029,19 +1029,39 @@ where
         });
     }
 
-    // Modrinth Mods, Shaders & Resource Packs
-    if profile.loader != Modloader::Vanilla && !profile.installed_mods.is_empty() {
+    // Modrinth Mods, Shaders & Resource Packs + Automatic Modloader Isolation
+    let mod_items = if profile.loader != Modloader::Vanilla && !profile.installed_mods.is_empty() {
         stage("Resolviendo mods y dependencias en Modrinth...", 32);
-        let mod_items = collect_modrinth_downloads(
+        collect_modrinth_downloads(
             client,
             &mods_dir,
             &profile.mc_version,
             &profile.loader,
             &profile.installed_mods,
         )
+        .await
+    } else {
+        Vec::new()
+    };
+
+    {
+        let mods_dir_clone = mods_dir.clone();
+        let loader_clone = profile.loader.clone();
+        let expected_names: HashSet<String> = mod_items
+            .iter()
+            .filter_map(|item| {
+                item.dest
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+            })
+            .collect();
+        let _ = tokio::task::spawn_blocking(move || {
+            sync_managed_mods_dir(&mods_dir_clone, &loader_clone, &expected_names);
+        })
         .await;
-        download_queue.extend(mod_items);
     }
+
+    download_queue.extend(mod_items);
 
     if !profile.installed_shaders.is_empty() {
         stage("Resolviendo shaders desde Modrinth...", 34);
@@ -1221,9 +1241,146 @@ where
     })
 }
 
+/// Inspects a `.jar` archive's metadata files (`fabric.mod.json`, `META-INF/neoforge.mods.toml`,
+/// `META-INF/mods.toml`, `mcmod.info`) to determine if it is compatible with `target_loader`.
+fn jar_is_compatible_with_loader(jar_path: &Path, target_loader: &Modloader) -> bool {
+    if *target_loader == Modloader::Vanilla {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(jar_path) else {
+        return true;
+    };
+    let Ok(mut zip) = zip::ZipArchive::new(file) else {
+        return true;
+    };
+
+    let has_fabric = zip.by_name("fabric.mod.json").is_ok() || zip.by_name("quilt.mod.json").is_ok();
+    let has_neoforge = zip.by_name("META-INF/neoforge.mods.toml").is_ok();
+    let has_forge = zip.by_name("META-INF/mods.toml").is_ok() || zip.by_name("mcmod.info").is_ok();
+
+    match target_loader {
+        Modloader::Fabric => has_fabric || (!has_forge && !has_neoforge),
+        Modloader::NeoForge => has_neoforge || has_forge || !has_fabric,
+        Modloader::Forge => has_forge || (!has_fabric && !has_neoforge),
+        Modloader::Vanilla => false,
+    }
+}
+
+fn loader_stash_name(jar_path: &Path) -> &'static str {
+    if let Ok(file) = std::fs::File::open(jar_path) {
+        if let Ok(mut zip) = zip::ZipArchive::new(file) {
+            if zip.by_name("fabric.mod.json").is_ok() {
+                return "fabric";
+            }
+            if zip.by_name("META-INF/neoforge.mods.toml").is_ok() {
+                return "neoforge";
+            }
+            if zip.by_name("META-INF/mods.toml").is_ok() || zip.by_name("mcmod.info").is_ok() {
+                return "forge";
+            }
+        }
+    }
+    "other"
+}
+
+fn target_loader_stash_name(loader: &Modloader) -> &'static str {
+    match loader {
+        Modloader::Fabric => "fabric",
+        Modloader::NeoForge => "neoforge",
+        Modloader::Forge => "forge",
+        Modloader::Vanilla => "vanilla",
+    }
+}
+
+/// Synchronizes `instances/<id>/mods/` before launch:
+/// 1. Removes Modrinth-managed `.jar` files that no longer belong to the active loader/version/mod list.
+/// 2. Automatically stashes any remaining incompatible-loader `.jar` (e.g. Fabric mods when launching Forge)
+///    into `mods-by-loader/<loader>/` so Minecraft never crashes with loader conflicts.
+/// 3. Restores any previously stashed custom `.jar` files belonging to the active loader.
+fn sync_managed_mods_dir(
+    mods_dir: &Path,
+    active_loader: &Modloader,
+    expected_managed: &HashSet<String>,
+) {
+    let manifest_path = mods_dir.join(".amora-managed-mods.json");
+    let prev_managed: HashSet<String> = std::fs::read_to_string(&manifest_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+        .map(|v| v.into_iter().collect())
+        .unwrap_or_default();
+
+    let stash_root = mods_dir
+        .parent()
+        .unwrap_or(mods_dir)
+        .join("mods-by-loader");
+
+    // 1. Clean or stash incompatible `.jar` files currently sitting in `mods/`
+    if let Ok(entries) = std::fs::read_dir(mods_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let is_jar = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("jar"));
+            if !is_jar {
+                continue;
+            }
+
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            if expected_managed.contains(&file_name) {
+                continue;
+            }
+
+            // If Amora downloaded this JAR earlier and it is no longer needed, delete it cleanly
+            if prev_managed.contains(&file_name) {
+                let _ = std::fs::remove_file(&path);
+                continue;
+            }
+
+            // Otherwise (legacy Modrinth JAR or user-dropped custom mod), check loader compatibility
+            if !jar_is_compatible_with_loader(&path, active_loader) {
+                let bucket = loader_stash_name(&path);
+                let bucket_dir = stash_root.join(bucket);
+                if std::fs::create_dir_all(&bucket_dir).is_ok() {
+                    let _ = std::fs::rename(&path, bucket_dir.join(&file_name));
+                }
+            }
+        }
+    }
+
+    // 2. Restore any previously stashed custom mods for the now-active loader
+    if *active_loader != Modloader::Vanilla {
+        let active_bucket = stash_root.join(target_loader_stash_name(active_loader));
+        if let Ok(entries) = std::fs::read_dir(&active_bucket) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let file_name = entry.file_name().to_string_lossy().to_string();
+                let dest = mods_dir.join(&file_name);
+                if !dest.exists() {
+                    let _ = std::fs::rename(&path, &dest);
+                }
+            }
+        }
+    }
+
+    // 3. Persist updated managed mods manifest
+    let mut managed_list: Vec<&String> = expected_managed.iter().collect();
+    managed_list.sort();
+    if let Ok(json) = serde_json::to_string_pretty(&managed_list) {
+        let _ = std::fs::write(&manifest_path, json);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     #[test]
     fn converts_maven_coordinates_with_and_without_classifier() {
@@ -1266,5 +1423,34 @@ mod tests {
             features: Some(features),
         }];
         assert!(!evaluate_rules(Some(&rules)));
+    }
+
+    #[test]
+    fn stashes_fabric_jar_when_switching_to_forge_and_restores_on_switch_back() {
+        let tmp = std::env::temp_dir().join(format!("amora_mod_sync_{}", std::process::id()));
+        let mods_dir = tmp.join("mods");
+        std::fs::create_dir_all(&mods_dir).unwrap();
+
+        // Create a real miniature Fabric JAR with fabric.mod.json
+        let fab_jar = mods_dir.join("sodium-fabric.jar");
+        {
+            let f = std::fs::File::create(&fab_jar).unwrap();
+            let mut zip = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zip.start_file("fabric.mod.json", opts).unwrap();
+            zip.write_all(br#"{"id":"sodium"}"#).unwrap();
+            zip.finish().unwrap();
+        }
+
+        // Switching to Forge should move sodium-fabric.jar out of mods/ into mods-by-loader/fabric/
+        sync_managed_mods_dir(&mods_dir, &Modloader::Forge, &HashSet::new());
+        assert!(!fab_jar.exists());
+        assert!(tmp.join("mods-by-loader/fabric/sodium-fabric.jar").exists());
+
+        // Switching back to Fabric should automatically restore sodium-fabric.jar
+        sync_managed_mods_dir(&mods_dir, &Modloader::Fabric, &HashSet::new());
+        assert!(fab_jar.exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
