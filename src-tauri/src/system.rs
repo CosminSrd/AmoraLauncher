@@ -138,7 +138,14 @@ fn java_bin_relpath() -> &'static str {
 }
 
 fn probe_java_binary(bin_path: &Path, display_path: String) -> Option<JavaRuntime> {
-    let output = Command::new(bin_path).arg("-version").output().ok()?;
+    let mut cmd = Command::new(bin_path);
+    cmd.arg("-version");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let output = cmd.output().ok()?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let combined = format!("{}\n{}", stderr, stdout);

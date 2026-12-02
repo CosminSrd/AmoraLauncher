@@ -289,7 +289,13 @@ pub async fn run_launch_pipeline(
         format!("{} ({} argumentos)", prepared.java_bin, prepared.full_args.len()),
     );
 
-    let mut cmd = AsyncCommand::new(&prepared.java_bin);
+    let mut std_cmd = std::process::Command::new(&prepared.java_bin);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        std_cmd.creation_flags(0x08000000);
+    }
+    let mut cmd = AsyncCommand::from(std_cmd);
     cmd.args(&prepared.full_args)
         .current_dir(&prepared.instance_dir)
         .stdout(std::process::Stdio::piped())
