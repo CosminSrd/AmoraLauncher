@@ -42,6 +42,10 @@ pub struct LauncherProfile {
     pub optimization: OptimizationPreset,
     pub bundle_perf_mods: bool,
     pub installed_mods: Vec<String>,
+    #[serde(default)]
+    pub installed_shaders: Vec<String>,
+    #[serde(default)]
+    pub installed_resourcepacks: Vec<String>,
     pub last_played: Option<String>,
 }
 
@@ -60,16 +64,25 @@ pub struct Account {
     pub uuid: String,
     pub kind: AccountKind,
     pub access_token: Option<String>,
+    #[serde(default)]
+    pub refresh_token: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<i64>,
+    #[serde(default)]
+    pub ms_client_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceCodePrompt {
     pub user_code: String,
+    pub device_code: String,
     pub verification_uri: String,
     pub expires_in: u64,
+    pub interval: u64,
     pub message: String,
     pub configured: bool,
+    pub client_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -149,6 +162,8 @@ pub struct ModrinthMod {
     pub categories: Vec<String>,
     pub author: String,
     pub recommended_core: bool,
+    #[serde(default)]
+    pub project_type: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -190,4 +205,15 @@ pub struct UpdateInfo {
     pub portable_sha256: Option<String>,
     pub setup_url: Option<String>,
     pub setup_sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrashReport {
+    pub title: String,
+    pub summary: String,
+    pub suggestion: String,
+    pub exit_code: i32,
+    pub suspect_line: Option<String>,
+    pub report_file: Option<String>,
 }

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use tokio::process::Command as AsyncCommand;
 
 #[derive(Debug, Clone)]
 pub struct PreparedLaunch {
@@ -119,18 +120,12 @@ struct AssetObject {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct FabricProfileJson {
+struct LoaderOverlayJson {
     id: String,
     main_class: String,
+    minecraft_arguments: Option<String>,
     arguments: Option<MojangArguments>,
-    libraries: Vec<FabricLibrary>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct FabricLibrary {
-    name: String,
-    url: Option<String>,
-    sha1: Option<String>,
+    libraries: Vec<MojangLibrary>,
 }
 
 #[derive(Deserialize)]
@@ -142,6 +137,11 @@ struct FabricLoaderEntry {
 struct FabricLoaderVer {
     version: String,
     stable: bool,
+}
+
+#[derive(Deserialize)]
+struct ForgePromotions {
+    promos: HashMap<String, String>,
 }
 
 pub fn current_mojang_os() -> &'static str {
@@ -166,7 +166,6 @@ fn evaluate_rules(rules: Option<&[MojangRule]>) -> bool {
     let host_arch = std::env::consts::ARCH;
 
     for rule in rule_list {
-        // Feature-gated rules (demo mode, custom resolution, quickPlay) default to false
         if rule.features.as_ref().is_some_and(|f| !f.is_empty()) {
             continue;
         }
@@ -289,7 +288,7 @@ async fn fetch_or_load_fabric_json(
     data_dir: &Path,
     mc_version: &str,
     preferred_loader: Option<&str>,
-) -> Result<FabricProfileJson, String> {
+) -> Result<LoaderOverlayJson, String> {
     let loader_ver = if let Some(v) = preferred_loader.filter(|s| !s.trim().is_empty()) {
         v.to_string()
     } else {
@@ -320,7 +319,7 @@ async fn fetch_or_load_fabric_json(
         .join("profile.json");
 
     if let Ok(raw) = tokio::fs::read_to_string(&cache_path).await {
-        if let Ok(parsed) = serde_json::from_str::<FabricProfileJson>(&raw) {
+        if let Ok(parsed) = serde_json::from_str::<LoaderOverlayJson>(&raw) {
             return Ok(parsed);
         }
     }
@@ -344,8 +343,230 @@ async fn fetch_or_load_fabric_json(
     let raw = tokio::fs::read_to_string(&cache_path)
         .await
         .map_err(|e| format!("Error leyendo perfil Fabric: {}", e))?;
-    serde_json::from_str::<FabricProfileJson>(&raw)
+    serde_json::from_str::<LoaderOverlayJson>(&raw)
         .map_err(|e| format!("Perfil JSON de Fabric inválido: {}", e))
+}
+
+/// Computes the NeoForge Maven prefix for a Minecraft version:
+/// `1.21.4` -> `21.4.`, `1.21` -> `21.0.`, `26.3` -> `26.3.`.
+pub fn neoforge_prefix_for_mc(mc_version: &str) -> String {
+    let parts: Vec<&str> = mc_version.split('.').collect();
+    match parts.as_slice() {
+        ["1", minor, patch] => format!("{}.{}.", minor, patch),
+        ["1", minor] => format!("{}.0.", minor),
+        [major, minor, ..] => format!("{}.{}.", major, minor),
+        _ => format!("{}.", mc_version),
+    }
+}
+
+async fn resolve_latest_neoforge_version(
+    client: &reqwest::Client,
+    mc_version: &str,
+) -> Result<String, String> {
+    let xml = client
+        .get("https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml")
+        .send()
+        .await
+        .map_err(|e| format!("Error consultando Maven de NeoForge: {}", e))?
+        .text()
+        .await
+        .map_err(|e| format!("Error leyendo metadata de NeoForge: {}", e))?;
+
+    let prefix = neoforge_prefix_for_mc(mc_version);
+    let mut latest: Option<String> = None;
+    for chunk in xml.split("<version>").skip(1) {
+        if let Some(ver) = chunk.split("</version>").next() {
+            let trimmed = ver.trim();
+            if trimmed.starts_with(&prefix) && !trimmed.contains("alpha") {
+                latest = Some(trimmed.to_string());
+            }
+        }
+    }
+
+    latest.ok_or_else(|| {
+        format!(
+            "No se encontró versión oficial de NeoForge para Minecraft {} (prueba Fabric o Forge).",
+            mc_version
+        )
+    })
+}
+
+async fn resolve_latest_forge_version(
+    client: &reqwest::Client,
+    mc_version: &str,
+) -> Result<String, String> {
+    let promos: ForgePromotions = client
+        .get("https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json")
+        .send()
+        .await
+        .map_err(|e| format!("Error consultando promociones de Forge: {}", e))?
+        .json()
+        .await
+        .map_err(|e| format!("JSON de Forge inválido: {}", e))?;
+
+    let rec_key = format!("{}-recommended", mc_version);
+    let lat_key = format!("{}-latest", mc_version);
+
+    promos
+        .promos
+        .get(&rec_key)
+        .or_else(|| promos.promos.get(&lat_key))
+        .cloned()
+        .ok_or_else(|| {
+            format!(
+                "Forge no tiene compilación disponible para Minecraft {}.",
+                mc_version
+            )
+        })
+}
+
+/// Downloads and executes the official NeoForge or Forge headless client installer once,
+/// caching the resulting `versions/<id>/<id>.json` and patched libraries in `data_dir`.
+async fn install_or_load_forge_like_json<F>(
+    client: &reqwest::Client,
+    data_dir: &Path,
+    java_bin: &str,
+    mc_version: &str,
+    loader: &Modloader,
+    on_stage: &F,
+) -> Result<LoaderOverlayJson, String>
+where
+    F: Fn(&str, u8),
+{
+    let (version_id, installer_url, installer_name) = match loader {
+        Modloader::NeoForge => {
+            on_stage("Resolviendo última versión de NeoForge...", 18);
+            let nf_ver = resolve_latest_neoforge_version(client, mc_version).await?;
+            let vid = format!("neoforge-{}", nf_ver);
+            let url = format!(
+                "https://maven.neoforged.net/releases/net/neoforged/neoforge/{0}/neoforge-{0}-installer.jar",
+                nf_ver
+            );
+            (vid, url, format!("neoforge-{}-installer.jar", nf_ver))
+        }
+        Modloader::Forge => {
+            on_stage("Resolviendo versión recomendada de Forge...", 18);
+            let forge_ver = resolve_latest_forge_version(client, mc_version).await?;
+            let vid = format!("{}-forge-{}", mc_version, forge_ver);
+            let full_ver = format!("{}-{}", mc_version, forge_ver);
+            let url = format!(
+                "https://maven.minecraftforge.net/net/minecraftforge/forge/{0}/forge-{0}-installer.jar",
+                full_ver
+            );
+            (vid, url, format!("forge-{}-installer.jar", full_ver))
+        }
+        _ => return Err("Loader no soportado por instalador Forge/NeoForge".to_string()),
+    };
+
+    let version_json_path = data_dir
+        .join("versions")
+        .join(&version_id)
+        .join(format!("{}.json", version_id));
+
+    if let Ok(raw) = tokio::fs::read_to_string(&version_json_path).await {
+        if let Ok(parsed) = serde_json::from_str::<LoaderOverlayJson>(&raw) {
+            return Ok(parsed);
+        }
+    }
+
+    // Ensure minimal launcher_profiles.json exists so official Forge/NeoForge installers accept data_dir
+    let profiles_json = data_dir.join("launcher_profiles.json");
+    if !profiles_json.exists() {
+        let _ = tokio::fs::write(&profiles_json, r#"{"profiles":{}}"#).await;
+    }
+
+    let installers_dir = data_dir.join("installers");
+    let installer_jar = installers_dir.join(&installer_name);
+
+    on_stage(&format!("Descargando instalador {}...", version_id), 21);
+    download_parallel(
+        client,
+        vec![DownloadItem {
+            url: installer_url,
+            dest: installer_jar.clone(),
+            sha1: None,
+        }],
+        2,
+        |_, _| {},
+    )
+    .await?;
+
+    on_stage(
+        &format!("Instalando y parcheando {} (solo la 1ª vez)...", version_id),
+        24,
+    );
+
+    #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
+    let mut std_cmd = std::process::Command::new(java_bin);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        std_cmd.creation_flags(0x08000000);
+    }
+
+    let output = AsyncCommand::from(std_cmd)
+        .arg("-jar")
+        .arg(&installer_jar)
+        .arg("--installClient")
+        .arg(data_dir)
+        .output()
+        .await
+        .map_err(|e| format!("Error ejecutando instalador {}: {}", version_id, e))?;
+
+    if !output.status.success() {
+        let stderr_tail = String::from_utf8_lossy(&output.stderr);
+        let stdout_tail = String::from_utf8_lossy(&output.stdout);
+        return Err(format!(
+            "El instalador {} falló ({}). {} {}",
+            version_id,
+            output.status,
+            stderr_tail.lines().last().unwrap_or(""),
+            stdout_tail.lines().last().unwrap_or("")
+        ));
+    }
+
+    // Read generated profile JSON (sometimes Forge names the folder slightly differently; check exact first)
+    let resolved_path = if version_json_path.exists() {
+        version_json_path
+    } else {
+        find_installed_loader_json(data_dir, mc_version, loader).ok_or_else(|| {
+            format!(
+                "Instalación de {} completada pero no se encontró {}.json en versions/",
+                version_id, version_id
+            )
+        })?
+    };
+
+    let raw = tokio::fs::read_to_string(&resolved_path)
+        .await
+        .map_err(|e| format!("Error leyendo JSON generado {:?}: {}", resolved_path, e))?;
+    serde_json::from_str::<LoaderOverlayJson>(&raw)
+        .map_err(|e| format!("JSON generado por {} inválido: {}", version_id, e))
+}
+
+fn find_installed_loader_json(
+    data_dir: &Path,
+    mc_version: &str,
+    loader: &Modloader,
+) -> Option<PathBuf> {
+    let keyword = match loader {
+        Modloader::NeoForge => "neoforge",
+        Modloader::Forge => "forge",
+        _ => return None,
+    };
+    let entries = std::fs::read_dir(data_dir.join("versions")).ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.to_lowercase().contains(keyword)
+            && (name.contains(mc_version) || *loader == Modloader::NeoForge)
+        {
+            let candidate = entry.path().join(format!("{}.json", name));
+            if candidate.exists() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
 }
 
 #[derive(Deserialize)]
@@ -441,6 +662,60 @@ async fn collect_modrinth_downloads(
     downloads
 }
 
+async fn collect_modrinth_pack_downloads(
+    client: &reqwest::Client,
+    dest_dir: &Path,
+    mc_version: &str,
+    slugs: &[String],
+) -> Vec<DownloadItem> {
+    if slugs.is_empty() {
+        return Vec::new();
+    }
+    let versions_param = format!("[\"{}\"]", mc_version);
+    let mut downloads = Vec::new();
+
+    for slug in slugs {
+        let url = format!("https://api.modrinth.com/v2/project/{}/version", slug);
+        // Try exact MC version first, then fallback to latest version (many shaders work across MC versions)
+        let versions = match client
+            .get(&url)
+            .query(&[("game_versions", versions_param.as_str())])
+            .send()
+            .await
+            .ok()
+        {
+            Some(resp) => resp
+                .json::<Vec<ModrinthVersionResp>>()
+                .await
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+
+        let best = if let Some(v) = versions.into_iter().next() {
+            Some(v)
+        } else if let Ok(resp) = client.get(&url).send().await {
+            resp.json::<Vec<ModrinthVersionResp>>()
+                .await
+                .ok()
+                .and_then(|v| v.into_iter().next())
+        } else {
+            None
+        };
+
+        if let Some(ver) = best {
+            if let Some(file) = ver.files.iter().find(|f| f.primary).or_else(|| ver.files.first()) {
+                downloads.push(DownloadItem {
+                    url: file.url.clone(),
+                    dest: dest_dir.join(&file.filename),
+                    sha1: file.hashes.sha1.clone(),
+                });
+            }
+        }
+    }
+
+    downloads
+}
+
 fn expand_argument_values(values: &[Value], vars: &HashMap<&str, String>) -> Vec<String> {
     let mut out = Vec::new();
     for val in values {
@@ -486,7 +761,8 @@ fn replace_vars(template: &str, vars: &HashMap<&str, String>) -> String {
     result
 }
 
-/// Resolves, downloads (with local SHA-1 cache), extracts natives, provisions Java if missing,
+/// Resolves, downloads (with local SHA-1 cache), installs Fabric/NeoForge/Forge if needed,
+/// downloads Mods + Shaders + Resource Packs, extracts natives, provisions exact Java JRE,
 /// and builds the complete command-line invocation ready to launch Minecraft.
 pub async fn prepare_full_minecraft_launch<F>(
     client: &reqwest::Client,
@@ -504,16 +780,17 @@ where
 
     let instance_dir = data_dir.join("instances").join(&profile.id);
     let mods_dir = instance_dir.join("mods");
+    let shaders_dir = instance_dir.join("shaderpacks");
+    let resourcepacks_dir = instance_dir.join("resourcepacks");
     let natives_dir = instance_dir.join("natives");
     let libraries_dir = data_dir.join("libraries");
     let assets_dir = data_dir.join("assets");
 
-    tokio::fs::create_dir_all(&mods_dir)
-        .await
-        .map_err(|e| format!("Error creando carpeta de instancia: {}", e))?;
-    tokio::fs::create_dir_all(&natives_dir)
-        .await
-        .map_err(|e| format!("Error creando carpeta natives: {}", e))?;
+    for dir in [&mods_dir, &shaders_dir, &resourcepacks_dir, &natives_dir] {
+        tokio::fs::create_dir_all(dir)
+            .await
+            .map_err(|e| format!("Error creando carpeta {:?}: {}", dir, e))?;
+    }
 
     // 1. Fetch Vanilla version metadata first so we know Mojang's exact required Java major version
     let vanilla = fetch_or_load_vanilla_json(client, data_dir, &profile.mc_version).await?;
@@ -536,22 +813,35 @@ where
     )
     .await?;
 
-    // 3. Resolve latest stable Fabric Loader profile when Fabric is selected
-    let maybe_fabric = if profile.loader == Modloader::Fabric {
-        stage("Resolviendo cargador Fabric Meta...", 20);
-        let pinned = profile
-            .loader_version
-            .as_deref()
-            .filter(|v| *v != "0.16.10");
-        Some(
-            fetch_or_load_fabric_json(client, data_dir, &profile.mc_version, pinned).await?,
-        )
-    } else {
-        None
+    // 3. Resolve Modloader overlay (Fabric, NeoForge, or Forge)
+    let maybe_loader: Option<LoaderOverlayJson> = match profile.loader {
+        Modloader::Fabric => {
+            stage("Resolviendo cargador Fabric Meta...", 20);
+            let pinned = profile
+                .loader_version
+                .as_deref()
+                .filter(|v| *v != "0.16.10");
+            Some(fetch_or_load_fabric_json(client, data_dir, &profile.mc_version, pinned).await?)
+        }
+        Modloader::NeoForge | Modloader::Forge => {
+            let stage_ref = std::sync::Arc::clone(&stage);
+            Some(
+                install_or_load_forge_like_json(
+                    client,
+                    data_dir,
+                    &java_bin,
+                    &profile.mc_version,
+                    &profile.loader,
+                    &move |msg, pct| stage_ref(msg, pct),
+                )
+                .await?,
+            )
+        }
+        Modloader::Vanilla => None,
     };
 
-    // 3. Download asset index JSON
-    stage("Sincronizando índice de recursos...", 26);
+    // 4. Download asset index JSON
+    stage("Sincronizando índice de recursos...", 28);
     let asset_index_path = assets_dir
         .join("indexes")
         .join(format!("{}.json", vanilla.asset_index.id));
@@ -573,31 +863,69 @@ where
     let asset_index: AssetIndexFile = serde_json::from_str(&asset_index_raw)
         .map_err(|e| format!("Asset index inválido: {}", e))?;
 
-    // 4. Assemble unified download queue + deduplicated classpath
+    // 5. Assemble unified download queue + deduplicated classpath
     let mut download_queue: Vec<DownloadItem> = Vec::new();
     let mut classpath_entries: Vec<PathBuf> = Vec::new();
     let mut seen_coords: HashSet<String> = HashSet::new();
     let mut legacy_native_jars: Vec<PathBuf> = Vec::new();
 
-    // Loader libraries go FIRST so newer ASM/Mixin overrides Vanilla duplicates
-    if let Some(ref fab) = maybe_fabric {
-        for lib in &fab.libraries {
-            let Some(rel) = maven_coord_to_relpath(&lib.name) else {
+    // Loader libraries go FIRST so newer ASM/Mixin/Bootstrap overrides Vanilla duplicates
+    if let Some(ref loader_json) = maybe_loader {
+        let default_maven = match profile.loader {
+            Modloader::Fabric => "https://maven.fabricmc.net",
+            Modloader::NeoForge => "https://maven.neoforged.net/releases",
+            Modloader::Forge => "https://maven.minecraftforge.net",
+            Modloader::Vanilla => "https://libraries.minecraft.net",
+        };
+
+        for lib in &loader_json.libraries {
+            if !evaluate_rules(lib.rules.as_deref()) {
                 continue;
-            };
-            seen_coords.insert(maven_dedup_key(&lib.name));
-            let base = lib
-                .url
-                .as_deref()
-                .unwrap_or("https://maven.fabricmc.net/")
-                .trim_end_matches('/');
-            let dest = libraries_dir.join(&rel);
-            download_queue.push(DownloadItem {
-                url: format!("{}/{}", base, rel),
-                dest: dest.clone(),
-                sha1: lib.sha1.clone(),
-            });
-            classpath_entries.push(dest);
+            }
+            let dedup_key = maven_dedup_key(&lib.name);
+            if !seen_coords.insert(dedup_key) {
+                continue;
+            }
+
+            if let Some(ref dl) = lib.downloads {
+                if let Some(ref artifact) = dl.artifact {
+                    let rel = artifact
+                        .path
+                        .clone()
+                        .or_else(|| maven_coord_to_relpath(&lib.name))
+                        .unwrap_or_default();
+                    if !rel.is_empty() {
+                        let dest = libraries_dir.join(&rel);
+                        // Forge/NeoForge locally patched JARs intentionally have empty URLs
+                        if !artifact.url.is_empty() {
+                            download_queue.push(DownloadItem {
+                                url: artifact.url.clone(),
+                                dest: dest.clone(),
+                                sha1: artifact.sha1.clone(),
+                            });
+                        }
+                        classpath_entries.push(dest);
+                    }
+                    continue;
+                }
+            }
+
+            if let Some(rel) = maven_coord_to_relpath(&lib.name) {
+                let base = lib
+                    .url
+                    .as_deref()
+                    .unwrap_or(default_maven)
+                    .trim_end_matches('/');
+                let dest = libraries_dir.join(&rel);
+                if !dest.exists() {
+                    download_queue.push(DownloadItem {
+                        url: format!("{}/{}", base, rel),
+                        dest: dest.clone(),
+                        sha1: None,
+                    });
+                }
+                classpath_entries.push(dest);
+            }
         }
     }
 
@@ -701,7 +1029,7 @@ where
         });
     }
 
-    // Modrinth optimization & user mods
+    // Modrinth Mods, Shaders & Resource Packs
     if profile.loader != Modloader::Vanilla && !profile.installed_mods.is_empty() {
         stage("Resolviendo mods y dependencias en Modrinth...", 32);
         let mod_items = collect_modrinth_downloads(
@@ -715,7 +1043,31 @@ where
         download_queue.extend(mod_items);
     }
 
-    // 5. Execute parallel download batch
+    if !profile.installed_shaders.is_empty() {
+        stage("Resolviendo shaders desde Modrinth...", 34);
+        let shader_items = collect_modrinth_pack_downloads(
+            client,
+            &shaders_dir,
+            &profile.mc_version,
+            &profile.installed_shaders,
+        )
+        .await;
+        download_queue.extend(shader_items);
+    }
+
+    if !profile.installed_resourcepacks.is_empty() {
+        stage("Resolviendo resource packs desde Modrinth...", 36);
+        let rp_items = collect_modrinth_pack_downloads(
+            client,
+            &resourcepacks_dir,
+            &profile.mc_version,
+            &profile.installed_resourcepacks,
+        )
+        .await;
+        download_queue.extend(rp_items);
+    }
+
+    // 6. Execute parallel download batch
     stage("Verificando caché y descargando archivos en paralelo...", 38);
     let stage_for_dl = std::sync::Arc::clone(&stage);
     let dl_stats = download_parallel(
@@ -734,7 +1086,7 @@ where
     )
     .await?;
 
-    // 6. Extract legacy natives if present
+    // 7. Extract legacy natives if present
     if !legacy_native_jars.is_empty() {
         stage("Extrayendo librerías gráficas nativas...", 90);
         let nat_dir_clone = natives_dir.clone();
@@ -748,7 +1100,7 @@ where
         .map_err(|e| format!("Error en tarea de nativos: {}", e))??;
     }
 
-    // 7. Build final JVM + MainClass + Game arguments
+    // 8. Build final JVM + MainClass + Game arguments
     stage("Construyendo comando JVM optimizado...", 95);
     let cp_sep = if cfg!(target_os = "windows") { ";" } else { ":" };
     let classpath_str = classpath_entries
@@ -757,11 +1109,11 @@ where
         .collect::<Vec<_>>()
         .join(cp_sep);
 
-    let version_name = maybe_fabric
+    let version_name = maybe_loader
         .as_ref()
         .map(|f| f.id.clone())
         .unwrap_or_else(|| vanilla.id.clone());
-    let main_class = maybe_fabric
+    let main_class = maybe_loader
         .as_ref()
         .map(|f| f.main_class.clone())
         .unwrap_or_else(|| vanilla.main_class.clone());
@@ -793,8 +1145,10 @@ where
     );
     vars.insert("user_properties", "{}".to_string());
     vars.insert("natives_directory", natives_dir.to_string_lossy().to_string());
+    vars.insert("library_directory", libraries_dir.to_string_lossy().to_string());
+    vars.insert("classpath_separator", cp_sep.to_string());
     vars.insert("launcher_name", "AmoraLauncher".to_string());
-    vars.insert("launcher_version", "0.1.0".to_string());
+    vars.insert("launcher_version", env!("CARGO_PKG_VERSION").to_string());
     vars.insert("classpath", classpath_str.clone());
 
     let java_major_guess = {
@@ -828,9 +1182,9 @@ where
         full_args.push(classpath_str);
     }
 
-    if let Some(ref fab) = maybe_fabric {
-        if let Some(ref fab_args) = fab.arguments {
-            full_args.extend(expand_argument_values(&fab_args.jvm, &vars));
+    if let Some(ref loader_json) = maybe_loader {
+        if let Some(ref loader_args) = loader_json.arguments {
+            full_args.extend(expand_argument_values(&loader_args.jvm, &vars));
         }
     }
 
@@ -838,15 +1192,22 @@ where
 
     if let Some(ref args_block) = vanilla.arguments {
         full_args.extend(expand_argument_values(&args_block.game, &vars));
+    } else if let Some(ref loader_mc_args) = maybe_loader
+        .as_ref()
+        .and_then(|l| l.minecraft_arguments.as_ref())
+    {
+        for token in loader_mc_args.split_whitespace() {
+            full_args.push(replace_vars(token, &vars));
+        }
     } else if let Some(ref legacy_str) = vanilla.minecraft_arguments {
         for token in legacy_str.split_whitespace() {
             full_args.push(replace_vars(token, &vars));
         }
     }
 
-    if let Some(ref fab) = maybe_fabric {
-        if let Some(ref fab_args) = fab.arguments {
-            full_args.extend(expand_argument_values(&fab_args.game, &vars));
+    if let Some(ref loader_json) = maybe_loader {
+        if let Some(ref loader_args) = loader_json.arguments {
+            full_args.extend(expand_argument_values(&loader_args.game, &vars));
         }
     }
 
@@ -874,6 +1235,13 @@ mod tests {
             maven_coord_to_relpath("org.lwjgl:lwjgl:3.3.3:natives-linux").as_deref(),
             Some("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar")
         );
+    }
+
+    #[test]
+    fn computes_neoforge_prefixes_across_version_schemes() {
+        assert_eq!(neoforge_prefix_for_mc("1.21.4"), "21.4.");
+        assert_eq!(neoforge_prefix_for_mc("1.21"), "21.0.");
+        assert_eq!(neoforge_prefix_for_mc("26.3"), "26.3.");
     }
 
     #[test]

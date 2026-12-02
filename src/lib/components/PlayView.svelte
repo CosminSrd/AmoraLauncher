@@ -1,5 +1,6 @@
 <script lang="ts">
   import type {
+    CrashReport,
     LauncherProfile,
     LaunchPreview,
     LaunchProgressEvent,
@@ -15,10 +16,13 @@
     allocatedRamMb: number;
     launchPreview: LaunchPreview | null;
     progress: LaunchProgressEvent;
+    crashReport: CrashReport | null;
     onSelectProfile: (id: string) => void;
     onSaveProfile: (profile: LauncherProfile, setActive: boolean) => void;
     onLaunch: () => void;
     onOpenMods: () => void;
+    onOpenConsole: () => void;
+    onDismissCrash: () => void;
   }
 
   let {
@@ -28,10 +32,13 @@
     allocatedRamMb,
     launchPreview,
     progress,
+    crashReport,
     onSelectProfile,
     onSaveProfile,
     onLaunch,
     onOpenMods,
+    onOpenConsole,
+    onDismissCrash,
   }: Props = $props();
 
   let showCreator = $state(false);
@@ -39,6 +46,20 @@
   let draftVersion = $state("1.21.4");
   let draftLoader = $state<Modloader>("fabric");
   let draftOpt = $state<OptimizationPreset>("turbo");
+
+  let versionOptions = $derived.by(() => {
+    const hasActive = versions.some((v) => v.id === activeProfile.mcVersion);
+    if (hasActive) return versions;
+    return [
+      ...versions,
+      {
+        id: activeProfile.mcVersion,
+        versionType: "release",
+        releaseTime: "",
+        recommendedJava: launchPreview?.requiredJavaMajor ?? 21,
+      },
+    ];
+  });
 
   const loaderLabels: Record<Modloader, string> = {
     fabric: "Fabric",
@@ -92,6 +113,8 @@
         draftLoader !== "vanilla"
           ? ["sodium", "lithium", "ferrite-core", "entityculling"]
           : [],
+      installedShaders: [],
+      installedResourcepacks: [],
       lastPlayed: "Recién creado",
     };
     onSaveProfile(newProfile, true);
@@ -101,6 +124,29 @@
 </script>
 
 <section class="play-screen">
+  {#if crashReport}
+    <div class="crash-banner surface-card" role="alert">
+      <div class="crash-head">
+        <div>
+          <span class="crash-tag">Analizador de Crashes · Código {crashReport.exitCode}</span>
+          <h3>{crashReport.title}</h3>
+        </div>
+        <div class="crash-actions">
+          <button type="button" class="btn-secondary" onclick={onOpenConsole}>
+            Ver Consola
+          </button>
+          <button type="button" class="btn-secondary" onclick={onDismissCrash}>
+            Cerrar
+          </button>
+        </div>
+      </div>
+      <p class="crash-summary">{crashReport.summary}</p>
+      <p class="crash-tip"><strong>Solución recomendada:</strong> {crashReport.suggestion}</p>
+      {#if crashReport.suspectLine}
+        <code class="crash-line mono">{crashReport.suspectLine}</code>
+      {/if}
+    </div>
+  {/if}
   <!-- Hero Showcase -->
   <div class="hero-card">
     <img
@@ -253,7 +299,7 @@
           onchange={(e) =>
             handleQuickVersionChange((e.currentTarget as HTMLSelectElement).value)}
         >
-          {#each versions as v (v.id)}
+          {#each versionOptions as v (v.id)}
             <option value={v.id}>{v.id}</option>
           {/each}
         </select>
@@ -311,6 +357,60 @@
     flex-direction: column;
     gap: 18px;
     overflow-y: auto;
+  }
+
+  .crash-banner {
+    padding: 14px 18px;
+    background: hsla(4, 52%, 14%, 0.55);
+    border-color: hsla(4, 76%, 58%, 0.35);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    flex-shrink: 0;
+  }
+
+  .crash-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .crash-tag {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: hsl(4, 85%, 70%);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .crash-banner h3 {
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin-top: 2px;
+  }
+
+  .crash-actions {
+    display: flex;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .crash-summary,
+  .crash-tip {
+    font-size: 0.83rem;
+    color: var(--text-secondary);
+  }
+
+  .crash-line {
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    font-size: 0.75rem;
+    color: hsl(4, 80%, 74%);
+    word-break: break-word;
   }
 
   .hero-card {

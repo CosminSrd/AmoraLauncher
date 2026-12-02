@@ -6,7 +6,7 @@ on:
       tag:
         description: "Versión de la release en GitHub (ej. v0.1.1, v0.2.0)"
         required: false
-        default: "v0.1.1"
+        default: "v0.2.0"
   push:
     tags:
       - "v*"
@@ -30,7 +30,7 @@ jobs:
             if ("${{ github.ref_name }}" -like "v*") {
               $tag = "${{ github.ref_name }}"
             } else {
-              $tag = "v0.1.1"
+              $tag = "v0.2.0"
             }
           }
           $ver = $tag.TrimStart('v', 'V')
@@ -95,7 +95,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:TAG
-          $notes = "### AmoraLauncher $tag (Windows x64)`n`n- **Auto-Actualizador integrado**: A partir de esta versión, AmoraLauncher detecta nuevas versiones automáticamente al abrirse y se actualiza en 1 clic verificando SHA-256 (compatible tanto en modo Instalador como Portable).`n- **AmoraLauncher-Setup-x64.exe**: Instalador ligero (~3.7 MB).`n- **AmoraLauncher-Portable-x64.exe**: Ejecutable directo sin instalar (~8.1 MB)."
+          $notes = "### AmoraLauncher $tag (Windows x64)`n`n- **Selector completo hasta 1.8.9**: Todas las versiones oficiales desde la más reciente hasta `1.8.9` disponibles manualmente.`n- **Instalador real de NeoForge y Forge**: Descarga y parchea automáticamente NeoForge y Forge en segundo plano.`n- **Shaders y Resource Packs (Modrinth)**: Pestaña dedicada con Auto-Iris para shaders en `shaderpacks/`. `n- **Avatar real de tu Skin + Login Microsoft / Xbox Live completo**: Cabeza real de tu skin y cadena completa OAuth → Xbox Live → XSTS → Minecraft con renovación automática.`n- **Analizador de Crashes en español**: Diagnóstico instantáneo de errores de RAM, Java, dependencias faltantes, Mixin y OpenGL."
           gh release view $tag > $null 2>&1
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag dist-exe/*.exe --clobber

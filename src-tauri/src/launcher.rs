@@ -1,4 +1,5 @@
-use crate::auth::create_offline_account;
+use crate::auth::{create_offline_account, refresh_microsoft_account_if_needed};
+use crate::crash::analyze_minecraft_crash;
 use crate::minecraft::prepare_full_minecraft_launch;
 use crate::models::{
     Account, LaunchPreview, LaunchProgressEvent, LauncherProfile, LauncherSettings, LogEvent,
@@ -8,7 +9,7 @@ use crate::system::{build_optimized_jvm_flags, detect_java_runtimes, required_ja
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command as AsyncCommand;
@@ -31,6 +32,9 @@ impl Default for PersistedState {
             uuid: "00000000-0000-3000-8000-000000000001".into(),
             kind: crate::models::AccountKind::Offline,
             access_token: None,
+            refresh_token: None,
+            expires_at: None,
+            ms_client_id: None,
         });
 
         let profiles = vec![
@@ -49,6 +53,8 @@ impl Default for PersistedState {
                     "immediatelyfast".into(),
                     "entityculling".into(),
                 ],
+                installed_shaders: vec![],
+                installed_resourcepacks: vec![],
                 last_played: Some("Listo para jugar".into()),
             },
             LauncherProfile {
@@ -60,6 +66,8 @@ impl Default for PersistedState {
                 optimization: OptimizationPreset::Balanced,
                 bundle_perf_mods: true,
                 installed_mods: vec!["sodium".into(), "ferrite-core".into(), "entityculling".into()],
+                installed_shaders: vec![],
+                installed_resourcepacks: vec![],
                 last_played: None,
             },
             LauncherProfile {
@@ -71,6 +79,8 @@ impl Default for PersistedState {
                 optimization: OptimizationPreset::LowResource,
                 bundle_perf_mods: false,
                 installed_mods: vec![],
+                installed_shaders: vec![],
+                installed_resourcepacks: vec![],
                 last_played: None,
             },
         ];
@@ -109,7 +119,6 @@ impl AppState {
             .and_then(|raw| serde_json::from_str::<PersistedState>(&raw).ok())
             .unwrap_or_default();
 
-        // Migrate any old pinned Fabric 0.16.10 to None so latest Fabric Loader (ASM Java 25+) is resolved
         for prof in &mut loaded.profiles {
             if prof.loader_version.as_deref() == Some("0.16.10") {
                 prof.loader_version = None;
@@ -117,7 +126,7 @@ impl AppState {
         }
 
         let http = reqwest::Client::builder()
-            .user_agent("CosminSrd/AmoraLauncher/0.1.0 (https://github.com/CosminSrd/AmoraLauncher)")
+            .user_agent("CosminSrd/AmoraLauncher/0.2.0 (https://github.com/CosminSrd/AmoraLauncher)")
             .connect_timeout(Duration::from_secs(15))
             .read_timeout(Duration::from_secs(60))
             .build()
@@ -159,7 +168,6 @@ pub fn build_launch_preview(
             runtimes
                 .iter()
                 .find(|r| r.major == required_java)
-                .or_else(|| runtimes.iter().find(|r| r.major >= required_java))
                 .or_else(|| runtimes.first())
                 .map(|r| r.path.clone())
         })
@@ -239,15 +247,33 @@ fn emit_progress(app: &AppHandle, stage: impl Into<String>, percent: u8, active:
     let _ = app.emit("amora://progress", event);
 }
 
-/// Runs the real asynchronous download + verification pipeline and launches the Minecraft JVM process.
+/// Runs the real asynchronous download + verification pipeline, refreshes Microsoft token if needed,
+/// launches Minecraft, restores the window on exit, and runs the Spanish Crash Analyzer on non-zero exit.
 pub async fn run_launch_pipeline(
     app: AppHandle,
     http: reqwest::Client,
     data_dir: PathBuf,
     profile: LauncherProfile,
-    account: Account,
+    mut account: Account,
     settings: LauncherSettings,
 ) {
+    // Silent Microsoft token refresh before launching
+    if let Ok(Some(refreshed)) = refresh_microsoft_account_if_needed(&http, &account).await {
+        emit_log(
+            &app,
+            "INFO",
+            "Auth",
+            format!("Token Microsoft renovado automáticamente para {}", refreshed.username),
+        );
+        account = refreshed.clone();
+        if let Some(state) = app.try_state::<AppState>() {
+            if let Ok(mut guard) = state.inner.lock() {
+                guard.active_account = refreshed;
+            }
+            let _ = state.save();
+        }
+    }
+
     emit_log(
         &app,
         "INFO",
@@ -325,25 +351,41 @@ pub async fn run_launch_pipeline(
             );
             emit_progress(&app, "Minecraft en ejecución", 100, false);
 
-            if let Some(stdout) = child.stdout.take() {
+            let captured_logs = Arc::new(Mutex::new(Vec::<String>::with_capacity(256)));
+
+            let stdout_task = child.stdout.take().map(|stdout| {
                 let app_out = app.clone();
+                let buf = Arc::clone(&captured_logs);
                 tokio::spawn(async move {
                     let mut lines = BufReader::new(stdout).lines();
                     while let Ok(Some(line)) = lines.next_line().await {
+                        if let Ok(mut guard) = buf.lock() {
+                            if guard.len() > 600 {
+                                guard.remove(0);
+                            }
+                            guard.push(line.clone());
+                        }
                         emit_log(&app_out, "INFO", "Minecraft", line);
                     }
-                });
-            }
+                })
+            });
 
-            if let Some(stderr) = child.stderr.take() {
+            let stderr_task = child.stderr.take().map(|stderr| {
                 let app_err = app.clone();
+                let buf = Arc::clone(&captured_logs);
                 tokio::spawn(async move {
                     let mut lines = BufReader::new(stderr).lines();
                     while let Ok(Some(line)) = lines.next_line().await {
+                        if let Ok(mut guard) = buf.lock() {
+                            if guard.len() > 600 {
+                                guard.remove(0);
+                            }
+                            guard.push(line.clone());
+                        }
                         emit_log(&app_err, "WARN", "MinecraftErr", line);
                     }
-                });
-            }
+                })
+            });
 
             let hide_handle = if prepared.hide_on_launch {
                 let app_hide = app.clone();
@@ -359,12 +401,18 @@ pub async fn run_launch_pipeline(
 
             let wait_result = child.wait().await;
 
-            // Cancel pending hide timer if Minecraft closed quickly
+            // Let stdout/stderr readers flush final lines before crash analysis
+            if let Some(t) = stdout_task {
+                let _ = tokio::time::timeout(Duration::from_millis(500), t).await;
+            }
+            if let Some(t) = stderr_task {
+                let _ = tokio::time::timeout(Duration::from_millis(500), t).await;
+            }
+
             if let Some(handle) = hide_handle {
                 handle.abort();
             }
 
-            // Restore and focus AmoraLauncher window immediately after Minecraft closes
             if prepared.hide_on_launch {
                 if let Some(win) = app.get_webview_window("main") {
                     let _ = win.show();
@@ -379,12 +427,29 @@ pub async fn run_launch_pipeline(
 
             match wait_result {
                 Ok(status) => {
-                    emit_log(
-                        &app,
-                        "INFO",
-                        "AmoraCore",
-                        format!("Minecraft se cerró ({}). Ventana del launcher restaurada.", status),
-                    );
+                    let code = status.code().unwrap_or(0);
+                    if !status.success() {
+                        let snapshot = captured_logs
+                            .lock()
+                            .map(|g| g.clone())
+                            .unwrap_or_default();
+                        let report =
+                            analyze_minecraft_crash(code, &snapshot, &prepared.instance_dir);
+                        emit_log(
+                            &app,
+                            "WARN",
+                            "CrashAnalyzer",
+                            format!("{} — {}", report.title, report.suggestion),
+                        );
+                        let _ = app.emit("amora://crash", report);
+                    } else {
+                        emit_log(
+                            &app,
+                            "INFO",
+                            "AmoraCore",
+                            "Minecraft se cerró correctamente. Ventana del launcher restaurada.",
+                        );
+                    }
                 }
                 Err(e) => {
                     emit_log(

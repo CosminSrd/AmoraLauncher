@@ -38,9 +38,20 @@
     { id: "console", label: "Consola", hint: "Logs JVM en vivo" },
   ];
 
+  let avatarFailed = $state(false);
+
+  $effect(() => {
+    void account.username;
+    avatarFailed = false;
+  });
+
   function avatarInitials(name: string): string {
     return name.slice(0, 2).toUpperCase();
   }
+
+  let skinHeadUrl = $derived(
+    `https://mc-heads.net/avatar/${encodeURIComponent(account.username)}/64`,
+  );
 </script>
 
 <aside class="rail" aria-label="Navegación principal">
@@ -48,7 +59,7 @@
     <img src="/assets/amora-logo.jpg" alt="Logo de AmoraLauncher" class="brand-logo" />
     <div class="brand-copy">
       <span class="brand-name">Amora</span>
-      <span class="brand-sub mono">v{updateInfo?.currentVersion ?? "0.1.1"} · Rust</span>
+      <span class="brand-sub mono">v{updateInfo?.currentVersion ?? "0.2.0"} · Rust</span>
     </div>
   </div>
 
@@ -142,7 +153,16 @@
       onclick={onOpenAccount}
       title="Cambiar cuenta Offline o Microsoft"
     >
-      <div class="avatar-box mono">{avatarInitials(account.username)}</div>
+      {#if !avatarFailed}
+        <img
+          src={skinHeadUrl}
+          alt="Skin de {account.username}"
+          class="avatar-skin"
+          onerror={() => (avatarFailed = true)}
+        />
+      {:else}
+        <div class="avatar-box mono">{avatarInitials(account.username)}</div>
+      {/if}
       <div class="account-meta">
         <span class="account-name">{account.username}</span>
         <span class="account-kind">
@@ -367,6 +387,17 @@
   .account-card:hover {
     background: var(--bg-elevated);
     border-color: var(--border-strong);
+  }
+
+  .avatar-skin {
+    width: 32px;
+    height: 32px;
+    border-radius: 7px;
+    border: 1px solid var(--border-strong);
+    image-rendering: pixelated;
+    object-fit: cover;
+    flex-shrink: 0;
+    background: var(--bg-canvas);
   }
 
   .avatar-box {

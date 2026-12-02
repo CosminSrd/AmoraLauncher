@@ -2,6 +2,8 @@ export type Modloader = "fabric" | "vanilla" | "neoforge" | "forge";
 
 export type OptimizationPreset = "turbo" | "balanced" | "low_resource";
 
+export type ModrinthProjectType = "mod" | "shader" | "resourcepack";
+
 export type NavTab = "play" | "mods" | "settings" | "console";
 
 export interface LauncherProfile {
@@ -13,6 +15,8 @@ export interface LauncherProfile {
   optimization: OptimizationPreset;
   bundlePerfMods: boolean;
   installedMods: string[];
+  installedShaders: string[];
+  installedResourcepacks: string[];
   lastPlayed: string | null;
 }
 
@@ -22,14 +26,20 @@ export interface Account {
   uuid: string;
   kind: "offline" | "microsoft";
   accessToken: string | null;
+  refreshToken?: string | null;
+  expiresAt?: number | null;
+  msClientId?: string | null;
 }
 
 export interface DeviceCodePrompt {
   userCode: string;
+  deviceCode: string;
   verificationUri: string;
   expiresIn: number;
+  interval: number;
   message: string;
   configured: boolean;
+  clientId: string;
 }
 
 export interface JavaRuntime {
@@ -85,6 +95,7 @@ export interface ModrinthMod {
   categories: string[];
   author: string;
   recommendedCore: boolean;
+  projectType?: string;
 }
 
 export interface LogEvent {
@@ -118,4 +129,13 @@ export interface UpdateInfo {
   portableSha256: string | null;
   setupUrl: string | null;
   setupSha256: string | null;
+}
+
+export interface CrashReport {
+  title: string;
+  summary: string;
+  suggestion: string;
+  exitCode: number;
+  suspectLine: string | null;
+  reportFile: string | null;
 }

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   Account,
+  CrashReport,
   DeviceCodePrompt,
   JavaRuntime,
   LauncherProfile,
@@ -12,6 +13,7 @@ import type {
   McVersionEntry,
   Modloader,
   ModrinthMod,
+  ModrinthProjectType,
   PersistedState,
   SystemTelemetry,
   UpdateInfo,
@@ -41,6 +43,8 @@ const DEFAULT_STATE: PersistedState = {
         "immediatelyfast",
         "entityculling",
       ],
+      installedShaders: [],
+      installedResourcepacks: [],
       lastPlayed: "Listo para jugar",
     },
     {
@@ -48,10 +52,12 @@ const DEFAULT_STATE: PersistedState = {
       name: "1.20.1 · Modpack Ligero",
       mcVersion: "1.20.1",
       loader: "neoforge",
-      loaderVersion: "47.1.106",
+      loaderVersion: null,
       optimization: "balanced",
       bundlePerfMods: true,
       installedMods: ["ferrite-core", "entityculling"],
+      installedShaders: [],
+      installedResourcepacks: [],
       lastPlayed: null,
     },
     {
@@ -63,6 +69,8 @@ const DEFAULT_STATE: PersistedState = {
       optimization: "low_resource",
       bundlePerfMods: false,
       installedMods: [],
+      installedShaders: [],
+      installedResourcepacks: [],
       lastPlayed: null,
     },
   ],
@@ -363,17 +371,26 @@ export async function searchMods(
   query: string,
   mcVersion: string,
   loader: Modloader,
+  projectType: ModrinthProjectType = "mod",
 ): Promise<ModrinthMod[]> {
   if (isTauri()) {
-    return invoke<ModrinthMod[]>("search_mods", { query, mcVersion, loader });
+    return invoke<ModrinthMod[]>("search_mods", {
+      query,
+      mcVersion,
+      loader,
+      projectType,
+    });
   }
   try {
     const loaderFacet = loader === "vanilla" ? "fabric" : loader;
-    const facets = JSON.stringify([
-      ["project_type:mod"],
-      [`versions:${mcVersion}`],
-      [`categories:${loaderFacet}`],
-    ]);
+    const facets =
+      projectType === "mod"
+        ? JSON.stringify([
+            ["project_type:mod"],
+            [`versions:${mcVersion}`],
+            [`categories:${loaderFacet}`],
+          ])
+        : JSON.stringify([[`project_type:${projectType}`], [`versions:${mcVersion}`]]);
     const params = new URLSearchParams({
       query: query.trim(),
       facets,
@@ -393,7 +410,8 @@ export async function searchMods(
           iconUrl: typeof h.icon_url === "string" ? h.icon_url : null,
           categories: Array.isArray(h.categories) ? (h.categories as string[]) : [],
           author: String(h.author ?? "Modrinth"),
-          recommendedCore: CORE_PERF_SLUGS.has(String(h.slug)),
+          recommendedCore: projectType === "mod" && CORE_PERF_SLUGS.has(String(h.slug)),
+          projectType,
         }));
       }
     }
@@ -427,16 +445,45 @@ export async function setOfflineAccount(username: string): Promise<Account> {
   return account;
 }
 
-export async function startMicrosoftLogin(): Promise<DeviceCodePrompt> {
-  if (isTauri()) return invoke<DeviceCodePrompt>("start_microsoft_login");
+export async function startMicrosoftLogin(customClientId?: string): Promise<DeviceCodePrompt> {
+  if (isTauri()) {
+    return invoke<DeviceCodePrompt>("start_microsoft_login", {
+      customClientId: customClientId?.trim() || null,
+    });
+  }
   return {
     userCode: "AMORA-7X9K",
+    deviceCode: "",
     verificationUri: "https://www.microsoft.com/link",
     expiresIn: 900,
+    interval: 5,
     message:
-      "Configura AMORA_MS_CLIENT_ID (Azure Entra App Registration con permiso XboxLive.signin) en .env para enlazar el token oficial de Xbox Live / Minecraft Services.",
+      "Introduce tu Azure Entra Client ID (app pública con permiso XboxLive.signin) para enlazar tu cuenta oficial.",
     configured: false,
+    clientId: customClientId ?? "",
   };
+}
+
+export async function completeMicrosoftLogin(
+  clientId: string,
+  deviceCode: string,
+  interval: number,
+): Promise<Account> {
+  if (isTauri()) {
+    return invoke<Account>("complete_microsoft_login", {
+      clientId,
+      deviceCode,
+      interval,
+    });
+  }
+  throw new Error("El login Microsoft real requiere la aplicación de escritorio.");
+}
+
+export async function refreshAccountSession(): Promise<Account | null> {
+  if (isTauri()) {
+    return invoke<Account>("refresh_account_session");
+  }
+  return null;
 }
 
 export async function saveSettings(settings: LauncherSettings): Promise<LauncherSettings> {
@@ -526,8 +573,8 @@ export async function launchProfile(profileId?: string): Promise<LaunchPreview> 
 export async function checkForUpdates(): Promise<UpdateInfo> {
   if (isTauri()) return invoke<UpdateInfo>("check_for_updates");
   return {
-    currentVersion: "0.1.1",
-    latestVersion: "0.1.1",
+    currentVersion: "0.2.0",
+    latestVersion: "0.2.0",
     updateAvailable: false,
     releaseNotes: "",
     releaseUrl: "https://github.com/CosminSrd/AmoraLauncher/releases",
@@ -552,6 +599,7 @@ export async function subscribeLauncherEvents(
   onLog: LogCallback,
   onProgress: ProgressCallback,
   onUpdateProgress?: ProgressCallback,
+  onCrash?: (report: CrashReport) => void,
 ): Promise<UnlistenFn> {
   if (isTauri()) {
     const unLog = await listen<LogEvent>("amora://log", (e) => onLog(e.payload));
@@ -563,10 +611,14 @@ export async function subscribeLauncherEvents(
           onUpdateProgress(e.payload),
         )
       : () => {};
+    const unCrash = onCrash
+      ? await listen<CrashReport>("amora://crash", (e) => onCrash(e.payload))
+      : () => {};
     return () => {
       unLog();
       unProg();
       unUpd();
+      unCrash();
     };
   }
   browserLogListeners.add(onLog);

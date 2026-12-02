@@ -240,7 +240,7 @@
         <div>
           <h2>Actualizador Automático</h2>
           <p class="panel-hint">
-            Versión instalada: <strong class="mono">v{updateInfo?.currentVersion ?? "0.1.1"}</strong>
+            Versión instalada: <strong class="mono">v{updateInfo?.currentVersion ?? "0.2.0"}</strong>
             {#if updateInfo?.updateAvailable}
               · <span class="badge badge-emerald">v{updateInfo.latestVersion} disponible</span>
             {:else if updateInfo}

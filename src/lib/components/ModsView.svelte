@@ -1,6 +1,10 @@
 <script lang="ts">
   import { searchMods } from "../ipc";
-  import type { LauncherProfile, ModrinthMod } from "../types";
+  import type {
+    LauncherProfile,
+    ModrinthMod,
+    ModrinthProjectType,
+  } from "../types";
 
   interface Props {
     profile: LauncherProfile;
@@ -9,8 +13,9 @@
 
   let { profile, onUpdateProfile }: Props = $props();
 
+  let projectType = $state<ModrinthProjectType>("mod");
   let query = $state("");
-  let mods = $state<ModrinthMod[]>([]);
+  let items = $state<ModrinthMod[]>([]);
   let loading = $state(false);
 
   const CORE_STACK = [
@@ -24,7 +29,7 @@
   async function runSearch() {
     loading = true;
     try {
-      mods = await searchMods(query, profile.mcVersion, profile.loader);
+      items = await searchMods(query, profile.mcVersion, profile.loader, projectType);
     } finally {
       loading = false;
     }
@@ -33,10 +38,55 @@
   $effect(() => {
     void profile.mcVersion;
     void profile.loader;
+    void projectType;
     runSearch();
   });
 
-  function toggleMod(slug: string) {
+  function isInstalled(slug: string): boolean {
+    if (projectType === "shader") {
+      return (profile.installedShaders ?? []).includes(slug);
+    }
+    if (projectType === "resourcepack") {
+      return (profile.installedResourcepacks ?? []).includes(slug);
+    }
+    return profile.installedMods.includes(slug);
+  }
+
+  function toggleItem(slug: string) {
+    if (projectType === "shader") {
+      const current = profile.installedShaders ?? [];
+      const exists = current.includes(slug);
+      const nextShaders = exists
+        ? current.filter((s) => s !== slug)
+        : [...current, slug];
+      // Auto-add Iris Shaders when activating a shader on Fabric/NeoForge if not already present
+      const nextMods =
+        !exists &&
+        profile.loader !== "vanilla" &&
+        !profile.installedMods.includes("iris")
+          ? [...profile.installedMods, "iris"]
+          : profile.installedMods;
+      onUpdateProfile({
+        ...profile,
+        installedShaders: nextShaders,
+        installedMods: nextMods,
+      });
+      return;
+    }
+
+    if (projectType === "resourcepack") {
+      const current = profile.installedResourcepacks ?? [];
+      const exists = current.includes(slug);
+      const nextPacks = exists
+        ? current.filter((p) => p !== slug)
+        : [...current, slug];
+      onUpdateProfile({
+        ...profile,
+        installedResourcepacks: nextPacks,
+      });
+      return;
+    }
+
     const exists = profile.installedMods.includes(slug);
     const nextMods = exists
       ? profile.installedMods.filter((m) => m !== slug)
@@ -67,24 +117,66 @@
 
 <section class="mods-screen">
   <header class="view-header">
-    <div>
-      <h1>Mods y Optimización</h1>
-      <p class="view-sub">
-        Catálogo conectado en directo a <strong>Modrinth API v2</strong> filtrado para
-        <span class="mono">{profile.mcVersion}</span> ({profile.loader.toUpperCase()}).
-      </p>
+    <div class="title-row">
+      <div>
+        <h1>Mods, Shaders y Texturas</h1>
+        <p class="view-sub">
+          Conectado en directo a <strong>Modrinth API v2</strong> para
+          <span class="mono">{profile.mcVersion}</span> ({profile.loader.toUpperCase()}).
+        </p>
+      </div>
+
+      <div class="type-switch" role="tablist">
+        <button
+          id="tab-modrinth-mod"
+          type="button"
+          class="type-btn"
+          class:active={projectType === "mod"}
+          onclick={() => (projectType = "mod")}
+        >
+          Mods ({profile.installedMods.length})
+        </button>
+        <button
+          id="tab-modrinth-shader"
+          type="button"
+          class="type-btn"
+          class:active={projectType === "shader"}
+          onclick={() => (projectType = "shader")}
+        >
+          Shaders ({(profile.installedShaders ?? []).length})
+        </button>
+        <button
+          id="tab-modrinth-rp"
+          type="button"
+          class="type-btn"
+          class:active={projectType === "resourcepack"}
+          onclick={() => (projectType = "resourcepack")}
+        >
+          Texturas ({(profile.installedResourcepacks ?? []).length})
+        </button>
+      </div>
     </div>
 
-    <div class="pack-banner surface-card">
-      <div class="pack-info">
-        <span class="badge badge-emerald">1-Click FPS Boost</span>
-        <strong>Pack Base Ultraligero</strong>
-        <span class="pack-desc">Sodium + Lithium + FerriteCore + EntityCulling + ImmediatelyFast</span>
+    {#if projectType === "mod"}
+      <div class="pack-banner surface-card">
+        <div class="pack-info">
+          <span class="badge badge-emerald">1-Click FPS Boost</span>
+          <strong>Pack Base Ultraligero</strong>
+          <span class="pack-desc">Sodium + Lithium + FerriteCore + EntityCulling + ImmediatelyFast</span>
+        </div>
+        <button id="btn-apply-perf-pack" type="button" class="btn-secondary" onclick={applyOptimizationPack}>
+          Activar todo ({CORE_STACK.length})
+        </button>
       </div>
-      <button id="btn-apply-perf-pack" type="button" class="btn-secondary" onclick={applyOptimizationPack}>
-        Activar todo ({CORE_STACK.length})
-      </button>
-    </div>
+    {:else if projectType === "shader"}
+      <div class="pack-banner surface-card">
+        <div class="pack-info">
+          <span class="badge badge-amber">Auto-Iris</span>
+          <strong>Shaders en shaderpacks/</strong>
+          <span class="pack-desc">Al activar un shader en Fabric o NeoForge, Amora añade Iris Shaders automáticamente.</span>
+        </div>
+      </div>
+    {/if}
   </header>
 
   <form
@@ -98,7 +190,11 @@
       id="modrinth-search-input"
       class="input-field"
       type="search"
-      placeholder="Buscar mods ligeros en Modrinth (ej. Sodium, Iris, Zoomify, FerriteCore)..."
+      placeholder={projectType === "shader"
+        ? "Buscar shaders en Modrinth (ej. Complementary, BSL, MakeUp, Solas)..."
+        : projectType === "resourcepack"
+          ? "Buscar resource packs en Modrinth (ej. Fresh Animations, Faithful)..."
+          : "Buscar mods ligeros en Modrinth (ej. Sodium, Iris, Zoomify, FerriteCore)..."}
       bind:value={query}
     />
     <button id="btn-modrinth-search" type="submit" class="btn-secondary" disabled={loading}>
@@ -107,8 +203,8 @@
   </form>
 
   <div class="mods-list">
-    {#each mods as mod (mod.projectId)}
-      {@const installed = profile.installedMods.includes(mod.slug)}
+    {#each items as mod (mod.projectId)}
+      {@const installed = isInstalled(mod.slug)}
       <article class="mod-row surface-card">
         <div class="mod-icon-wrap">
           {#if mod.iconUrl}
@@ -135,7 +231,7 @@
             id="btn-toggle-mod-{mod.slug}"
             type="button"
             class={installed ? "btn-installed" : "btn-secondary"}
-            onclick={() => toggleMod(mod.slug)}
+            onclick={() => toggleItem(mod.slug)}
           >
             {installed ? "✓ Activo" : "+ Añadir"}
           </button>
@@ -159,6 +255,39 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+
+  .title-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  .type-switch {
+    display: inline-flex;
+    gap: 4px;
+    padding: 4px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .type-btn {
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 6px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    transition: background-color 140ms ease, color 140ms ease;
+  }
+
+  .type-btn.active {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    box-shadow: var(--bevel-top);
   }
 
   h1 {

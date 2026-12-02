@@ -1,6 +1,10 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { setOfflineAccount, startMicrosoftLogin } from "../ipc";
+  import {
+    completeMicrosoftLogin,
+    setOfflineAccount,
+    startMicrosoftLogin,
+  } from "../ipc";
   import type { Account, DeviceCodePrompt } from "../types";
 
   interface Props {
@@ -15,8 +19,10 @@
     untrack(() => (account.kind === "microsoft" ? "microsoft" : "offline")),
   );
   let nickInput = $state(untrack(() => account.username));
+  let clientIdInput = $state(untrack(() => account.msClientId ?? ""));
   let errorMsg = $state("");
   let saving = $state(false);
+  let polling = $state(false);
   let devicePrompt = $state<DeviceCodePrompt | null>(null);
   let copiedCode = $state(false);
 
@@ -39,7 +45,25 @@
     errorMsg = "";
     saving = true;
     try {
-      devicePrompt = await startMicrosoftLogin();
+      const prompt = await startMicrosoftLogin(clientIdInput);
+      devicePrompt = prompt;
+
+      if (prompt.configured && prompt.deviceCode && prompt.clientId) {
+        polling = true;
+        try {
+          const msaAccount = await completeMicrosoftLogin(
+            prompt.clientId,
+            prompt.deviceCode,
+            prompt.interval,
+          );
+          onAccountChanged(msaAccount);
+          onClose();
+        } catch (pollErr) {
+          errorMsg = pollErr instanceof Error ? pollErr.message : String(pollErr);
+        } finally {
+          polling = false;
+        }
+      }
     } catch (err) {
       errorMsg = err instanceof Error ? err.message : String(err);
     } finally {
@@ -48,7 +72,7 @@
   }
 
   async function copyUserCode() {
-    if (!devicePrompt) return;
+    if (!devicePrompt?.userCode) return;
     await navigator.clipboard.writeText(devicePrompt.userCode);
     copiedCode = true;
     setTimeout(() => (copiedCode = false), 1800);
@@ -59,14 +83,21 @@
   class="backdrop"
   role="presentation"
   onclick={(e) => {
-    if (e.target === e.currentTarget) onClose();
+    if (e.target === e.currentTarget && !polling) onClose();
   }}
 >
   <div class="modal surface-card" role="dialog" aria-modal="true" aria-labelledby="account-modal-title">
     <header class="modal-header">
-      <div>
-        <h2 id="account-modal-title">Cuenta de Jugador</h2>
-        <p class="subtitle">Alterna al instante entre Nick Offline libre o sesión oficial Microsoft.</p>
+      <div class="header-with-skin">
+        <img
+          src="https://mc-heads.net/avatar/{encodeURIComponent(nickInput.trim() || account.username)}/64"
+          alt="Vista previa de skin"
+          class="skin-preview"
+        />
+        <div>
+          <h2 id="account-modal-title">Cuenta de Jugador</h2>
+          <p class="subtitle">Alterna entre Nick Offline libre o sesión oficial Microsoft / Xbox Live.</p>
+        </div>
       </div>
       <button id="btn-close-account-modal" type="button" class="close-btn" onclick={onClose} aria-label="Cerrar">
         ✕
@@ -136,8 +167,20 @@
       <div class="form-body">
         {#if !devicePrompt}
           <p class="ms-explainer">
-            Inicia sesión de forma segura mediante el flujo oficial <strong>OAuth 2.0 Device Code</strong> de Xbox Live / Minecraft Services sin incrustar navegadores pesados.
+            Flujo oficial completo <strong>OAuth 2.0 Device Code → Xbox Live → XSTS → Minecraft Services</strong> con renovación automática silenciosa.
           </p>
+
+          <label class="field-label" for="ms-client-id-input">
+            Azure App Client ID (opcional si ya tienes AMORA_MS_CLIENT_ID)
+          </label>
+          <input
+            id="ms-client-id-input"
+            class="input-field mono"
+            type="text"
+            placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+            bind:value={clientIdInput}
+          />
+
           {#if errorMsg}
             <p class="error-banner">{errorMsg}</p>
           {/if}
@@ -155,15 +198,25 @@
           </div>
         {:else}
           <div class="device-code-box">
-            <span class="device-label">Código de vinculación en {devicePrompt.verificationUri}</span>
-            <div class="code-row">
-              <strong class="device-code mono">{devicePrompt.userCode}</strong>
-              <button id="btn-copy-ms-code" type="button" class="btn-secondary" onclick={copyUserCode}>
-                {copiedCode ? "Copiado" : "Copiar"}
-              </button>
-            </div>
+            <span class="device-label">Introduce este código en {devicePrompt.verificationUri}</span>
+            {#if devicePrompt.userCode}
+              <div class="code-row">
+                <strong class="device-code mono">{devicePrompt.userCode}</strong>
+                <button id="btn-copy-ms-code" type="button" class="btn-secondary" onclick={copyUserCode}>
+                  {copiedCode ? "Copiado" : "Copiar"}
+                </button>
+              </div>
+            {/if}
             <p class="device-note">{devicePrompt.message}</p>
+            {#if polling}
+              <span class="badge badge-emerald">Esperando confirmación en Microsoft...</span>
+            {/if}
           </div>
+
+          {#if errorMsg}
+            <p class="error-banner">{errorMsg}</p>
+          {/if}
+
           <div class="modal-actions">
             <button type="button" class="btn-secondary" onclick={() => (devicePrompt = null)}>
               Volver
@@ -197,7 +250,7 @@
 
   .modal {
     width: 100%;
-    max-width: 460px;
+    max-width: 470px;
     padding: 22px;
     background: var(--bg-surface);
     box-shadow: var(--shadow-modal);
@@ -211,6 +264,22 @@
     justify-content: space-between;
     align-items: flex-start;
     gap: 12px;
+  }
+
+  .header-with-skin {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .skin-preview {
+    width: 42px;
+    height: 42px;
+    border-radius: 9px;
+    border: 1px solid var(--border-strong);
+    image-rendering: pixelated;
+    background: var(--bg-canvas);
+    flex-shrink: 0;
   }
 
   h2 {
@@ -297,7 +366,7 @@
   }
 
   .ms-explainer {
-    font-size: 0.86rem;
+    font-size: 0.84rem;
     color: var(--text-secondary);
     line-height: 1.55;
   }

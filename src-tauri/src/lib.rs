@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod crash;
 pub mod downloader;
 pub mod launcher;
 pub mod minecraft;
@@ -7,7 +8,10 @@ pub mod system;
 pub mod updater;
 pub mod versions;
 
-use auth::{create_offline_account, request_microsoft_device_code};
+use auth::{
+    complete_microsoft_device_login, create_offline_account, refresh_microsoft_account_if_needed,
+    request_microsoft_device_code,
+};
 use launcher::{build_launch_preview, run_launch_pipeline, AppState, PersistedState};
 use models::{
     Account, DeviceCodePrompt, JavaRuntime, LaunchPreview, LauncherProfile, LauncherSettings,
@@ -16,7 +20,7 @@ use models::{
 use system::{collect_system_telemetry, detect_java_runtimes};
 use tauri::{AppHandle, State};
 use updater::{apply_self_update, check_github_update};
-use versions::{fetch_minecraft_versions, search_modrinth_mods};
+use versions::{fetch_minecraft_versions, search_modrinth_projects};
 
 #[tauri::command]
 fn get_launcher_state(state: State<'_, AppState>) -> Result<PersistedState, String> {
@@ -51,10 +55,12 @@ async fn search_mods(
     query: String,
     mc_version: String,
     loader: Modloader,
+    project_type: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<Vec<ModrinthMod>, String> {
     let client = state.http.clone();
-    Ok(search_modrinth_mods(&client, &query, &mc_version, &loader).await)
+    let ptype = project_type.as_deref().unwrap_or("mod");
+    Ok(search_modrinth_projects(&client, &query, &mc_version, &loader, ptype).await)
 }
 
 #[tauri::command]
@@ -72,9 +78,57 @@ fn set_offline_account(username: String, state: State<'_, AppState>) -> Result<A
 }
 
 #[tauri::command]
-async fn start_microsoft_login(state: State<'_, AppState>) -> Result<DeviceCodePrompt, String> {
+async fn start_microsoft_login(
+    custom_client_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<DeviceCodePrompt, String> {
     let client = state.http.clone();
-    request_microsoft_device_code(&client).await
+    request_microsoft_device_code(&client, custom_client_id.as_deref()).await
+}
+
+#[tauri::command]
+async fn complete_microsoft_login(
+    client_id: String,
+    device_code: String,
+    interval: u64,
+    state: State<'_, AppState>,
+) -> Result<Account, String> {
+    let client = state.http.clone();
+    let account =
+        complete_microsoft_device_login(&client, &client_id, &device_code, interval).await?;
+    {
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "Error guardando cuenta Microsoft".to_string())?;
+        guard.active_account = account.clone();
+    }
+    state.save()?;
+    Ok(account)
+}
+
+#[tauri::command]
+async fn refresh_account_session(state: State<'_, AppState>) -> Result<Account, String> {
+    let current = {
+        let guard = state
+            .inner
+            .lock()
+            .map_err(|_| "Error leyendo cuenta".to_string())?;
+        guard.active_account.clone()
+    };
+    let client = state.http.clone();
+    if let Some(updated) = refresh_microsoft_account_if_needed(&client, &current).await? {
+        {
+            let mut guard = state
+                .inner
+                .lock()
+                .map_err(|_| "Error guardando sesión renovada".to_string())?;
+            guard.active_account = updated.clone();
+        }
+        state.save()?;
+        return Ok(updated);
+    }
+    Ok(current)
 }
 
 #[tauri::command]
@@ -230,6 +284,8 @@ pub fn run() {
             search_mods,
             set_offline_account,
             start_microsoft_login,
+            complete_microsoft_login,
+            refresh_account_session,
             save_settings,
             upsert_profile,
             select_active_profile,

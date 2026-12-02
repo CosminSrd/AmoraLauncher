@@ -16,6 +16,7 @@ struct MojangVersionRaw {
     release_time: String,
 }
 
+/// Fetches official Mojang Minecraft versions from latest all the way down to `1.8.9` (oldest supported).
 pub async fn fetch_minecraft_versions(
     client: &reqwest::Client,
     include_snapshots: bool,
@@ -24,24 +25,26 @@ pub async fn fetch_minecraft_versions(
 
     if let Ok(resp) = client.get(url).send().await {
         if let Ok(manifest) = resp.json::<MojangManifest>().await {
-            let filtered: Vec<McVersionEntry> = manifest
-                .versions
-                .into_iter()
-                .filter(|v| include_snapshots || v.version_type == "release")
-                .take(60)
-                .map(|v| {
-                    let rec_java = required_java_for_mc(&v.id);
-                    McVersionEntry {
-                        id: v.id,
-                        version_type: v.version_type,
-                        release_time: v.release_time,
-                        recommended_java: rec_java,
-                    }
-                })
-                .collect();
+            let mut result = Vec::new();
+            for v in manifest.versions {
+                if !include_snapshots && v.version_type != "release" {
+                    continue;
+                }
+                let is_oldest_floor = v.id == "1.8.9";
+                let rec_java = required_java_for_mc(&v.id);
+                result.push(McVersionEntry {
+                    id: v.id,
+                    version_type: v.version_type,
+                    release_time: v.release_time,
+                    recommended_java: rec_java,
+                });
+                if is_oldest_floor {
+                    break;
+                }
+            }
 
-            if !filtered.is_empty() {
-                return filtered;
+            if !result.is_empty() {
+                return result;
             }
         }
     }
@@ -51,6 +54,7 @@ pub async fn fetch_minecraft_versions(
 
 fn fallback_versions() -> Vec<McVersionEntry> {
     let defaults = [
+        ("26.3", "release", "2026-11-18T10:00:00+00:00"),
         ("1.21.4", "release", "2024-12-03T10:12:57+00:00"),
         ("1.21.1", "release", "2024-08-08T12:24:45+00:00"),
         ("1.20.6", "release", "2024-04-29T13:17:04+00:00"),
@@ -100,28 +104,38 @@ const CORE_PERF_SLUGS: &[&str] = &[
     "modernfix",
 ];
 
-pub async fn search_modrinth_mods(
+pub async fn search_modrinth_projects(
     client: &reqwest::Client,
     query: &str,
     mc_version: &str,
     loader: &Modloader,
+    project_type: &str,
 ) -> Vec<ModrinthMod> {
-    let loader_slug = loader.as_modrinth_loader();
-    let facets = format!(
-        "[[\"project_type:mod\"],[\"versions:{}\"],[\"categories:{}\"]]",
-        mc_version, loader_slug
-    );
+    let ptype = match project_type {
+        "shader" => "shader",
+        "resourcepack" => "resourcepack",
+        _ => "mod",
+    };
 
-    let effective_query = if query.trim().is_empty() {
-        ""
-    } else {
-        query.trim()
+    let facets = match ptype {
+        "mod" => {
+            let loader_slug = loader.as_modrinth_loader();
+            format!(
+                "[[\"project_type:mod\"],[\"versions:{}\"],[\"categories:{}\"]]",
+                mc_version, loader_slug
+            )
+        }
+        "shader" => format!("[[\"project_type:shader\"],[\"versions:{}\"]]", mc_version),
+        _ => format!(
+            "[[\"project_type:resourcepack\"],[\"versions:{}\"]]",
+            mc_version
+        ),
     };
 
     let req = client
         .get("https://api.modrinth.com/v2/search")
         .query(&[
-            ("query", effective_query),
+            ("query", query.trim()),
             ("facets", facets.as_str()),
             ("index", "downloads"),
             ("limit", "18"),
@@ -134,7 +148,7 @@ pub async fn search_modrinth_mods(
                     .hits
                     .into_iter()
                     .map(|hit| {
-                        let is_core = CORE_PERF_SLUGS.contains(&hit.slug.as_str());
+                        let is_core = ptype == "mod" && CORE_PERF_SLUGS.contains(&hit.slug.as_str());
                         ModrinthMod {
                             project_id: hit.project_id,
                             slug: hit.slug,
@@ -145,6 +159,7 @@ pub async fn search_modrinth_mods(
                             categories: hit.categories,
                             author: hit.author,
                             recommended_core: is_core,
+                            project_type: ptype.to_string(),
                         }
                     })
                     .collect();
@@ -152,7 +167,81 @@ pub async fn search_modrinth_mods(
         }
     }
 
-    fallback_optimization_mods()
+    match ptype {
+        "shader" => fallback_shaders(),
+        "resourcepack" => fallback_resourcepacks(),
+        _ => fallback_optimization_mods(),
+    }
+}
+
+pub fn fallback_shaders() -> Vec<ModrinthMod> {
+    vec![
+        ModrinthMod {
+            project_id: "R6NEzAwj".into(),
+            slug: "complementary-unbound".into(),
+            title: "Complementary Shaders - Unbound".into(),
+            description: "Shaders equilibrados, nítidos y de altísimo rendimiento compatibles con Iris y Oculus.".into(),
+            downloads: 29_400_000,
+            icon_url: None,
+            categories: vec!["iris".into(), "optifine".into()],
+            author: "EminGT".into(),
+            recommended_core: false,
+            project_type: "shader".into(),
+        },
+        ModrinthMod {
+            project_id: "Q1vvjJYV".into(),
+            slug: "bsl-shaders".into(),
+            title: "BSL Shaders".into(),
+            description: "Iluminación cálida, agua realista y sombras suaves muy ligeras.".into(),
+            downloads: 24_800_000,
+            icon_url: None,
+            categories: vec!["iris".into(), "optifine".into()],
+            author: "capttatsu".into(),
+            recommended_core: false,
+            project_type: "shader".into(),
+        },
+        ModrinthMod {
+            project_id: "izsIPI7a".into(),
+            slug: "makeup-ultra-fast-shaders".into(),
+            title: "MakeUp - Ultra Fast".into(),
+            description: "Shaders ultraligeros diseñados específicamente para mantener altos FPS en PCs modestos.".into(),
+            downloads: 18_100_000,
+            icon_url: None,
+            categories: vec!["iris".into(), "optifine".into()],
+            author: "XavierFST".into(),
+            recommended_core: false,
+            project_type: "shader".into(),
+        },
+    ]
+}
+
+pub fn fallback_resourcepacks() -> Vec<ModrinthMod> {
+    vec![
+        ModrinthMod {
+            project_id: "1bokaNcj".into(),
+            slug: "fresh-animations".into(),
+            title: "Fresh Animations".into(),
+            description: "Animaciones fluidas y expresivas para todos los mobs de Minecraft.".into(),
+            downloads: 27_900_000,
+            icon_url: None,
+            categories: vec!["resourcepack".into()],
+            author: "FreshLX".into(),
+            recommended_core: false,
+            project_type: "resourcepack".into(),
+        },
+        ModrinthMod {
+            project_id: "G1hIVOrD".into(),
+            slug: "faithful-32x".into(),
+            title: "Faithful 32x".into(),
+            description: "Texturas clásicas de Minecraft al doble de resolución conservando el estilo original.".into(),
+            downloads: 15_600_000,
+            icon_url: None,
+            categories: vec!["resourcepack".into()],
+            author: "FaithfulTeam".into(),
+            recommended_core: false,
+            project_type: "resourcepack".into(),
+        },
+    ]
 }
 
 pub fn fallback_optimization_mods() -> Vec<ModrinthMod> {
@@ -167,6 +256,7 @@ pub fn fallback_optimization_mods() -> Vec<ModrinthMod> {
             categories: vec!["optimization".into(), "fabric".into(), "neoforge".into()],
             author: "jellysquid3".into(),
             recommended_core: true,
+            project_type: "mod".into(),
         },
         ModrinthMod {
             project_id: "gvQqBUqZ".into(),
@@ -178,6 +268,7 @@ pub fn fallback_optimization_mods() -> Vec<ModrinthMod> {
             categories: vec!["optimization".into(), "fabric".into(), "neoforge".into()],
             author: "jellysquid3".into(),
             recommended_core: true,
+            project_type: "mod".into(),
         },
         ModrinthMod {
             project_id: "uXXizFIs".into(),
@@ -189,6 +280,7 @@ pub fn fallback_optimization_mods() -> Vec<ModrinthMod> {
             categories: vec!["optimization".into(), "fabric".into(), "forge".into(), "neoforge".into()],
             author: "malte0811".into(),
             recommended_core: true,
+            project_type: "mod".into(),
         },
         ModrinthMod {
             project_id: "5ZwdcRci".into(),
@@ -200,6 +292,7 @@ pub fn fallback_optimization_mods() -> Vec<ModrinthMod> {
             categories: vec!["optimization".into(), "fabric".into(), "neoforge".into()],
             author: "RK_01".into(),
             recommended_core: true,
+            project_type: "mod".into(),
         },
         ModrinthMod {
             project_id: "NNAgCjsB".into(),
@@ -211,6 +304,7 @@ pub fn fallback_optimization_mods() -> Vec<ModrinthMod> {
             categories: vec!["optimization".into(), "fabric".into(), "forge".into(), "neoforge".into()],
             author: "tr7zw".into(),
             recommended_core: true,
+            project_type: "mod".into(),
         },
         ModrinthMod {
             project_id: "YL57xq9U".into(),
@@ -222,6 +316,7 @@ pub fn fallback_optimization_mods() -> Vec<ModrinthMod> {
             categories: vec!["iris".into(), "shaders".into(), "optimization".into()],
             author: "coderbot".into(),
             recommended_core: false,
+            project_type: "mod".into(),
         },
     ]
 }

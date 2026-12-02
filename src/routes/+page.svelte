@@ -14,6 +14,7 @@
     launchProfile,
     listMcVersions,
     previewLaunchCommand,
+    refreshAccountSession,
     saveSettings,
     scanJavaRuntimes,
     selectActiveProfile,
@@ -22,6 +23,7 @@
   } from "$lib/ipc";
   import type {
     Account,
+    CrashReport,
     JavaRuntime,
     LauncherProfile,
     LauncherSettings,
@@ -44,6 +46,7 @@
   let versions = $state<McVersionEntry[]>([]);
   let launchPreview = $state<LaunchPreview | null>(null);
   let logs = $state<LogEvent[]>([]);
+  let crashReport = $state<CrashReport | null>(null);
   let progress = $state<LaunchProgressEvent>({
     stage: "Listo",
     percent: 0,
@@ -136,10 +139,21 @@
         (updProg) => {
           updateProgress = updProg;
         },
+        (report) => {
+          crashReport = report;
+          activeTab = "play";
+        },
       );
 
-      // Non-blocking background update check on startup
+      // Non-blocking background update check & Microsoft token silent refresh
       void handleCheckUpdates();
+      refreshAccountSession()
+        .then((refreshed) => {
+          if (refreshed && appState) {
+            appState = { ...appState, activeAccount: refreshed };
+          }
+        })
+        .catch(() => {});
     })();
 
     return () => {
@@ -171,6 +185,7 @@
 
   async function handleLaunch() {
     if (!activeProfile) return;
+    crashReport = null;
     progress = { stage: "Iniciando...", percent: 5, active: true };
     launchPreview = await launchProfile(activeProfile.id);
   }
@@ -205,10 +220,13 @@
           allocatedRamMb={appState.settings.allocatedRamMb}
           {launchPreview}
           {progress}
+          {crashReport}
           onSelectProfile={handleSelectProfile}
           onSaveProfile={handleUpsertProfile}
           onLaunch={handleLaunch}
           onOpenMods={() => (activeTab = "mods")}
+          onOpenConsole={() => (activeTab = "console")}
+          onDismissCrash={() => (crashReport = null)}
         />
       {:else if activeTab === "mods"}
         <ModsView
