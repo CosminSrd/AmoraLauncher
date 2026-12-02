@@ -2,12 +2,16 @@ use crate::models::{JavaRuntime, OptimizationPreset, SystemTelemetry};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use sysinfo::{Pid, ProcessesToUpdate, System};
+use sysinfo::{CpuRefreshKind, MemoryRefreshKind, Pid, ProcessesToUpdate, RefreshKind, System};
 
-/// Collects real system memory, CPU, and AmoraLauncher's own minimal RAM footprint.
+/// Collects real system memory, CPU count, and AmoraLauncher's own minimal RAM footprint
+/// without enumerating unrelated OS processes, disks, or network interfaces.
 pub fn collect_system_telemetry() -> SystemTelemetry {
-    let mut sys = System::new_all();
-    sys.refresh_memory();
+    let mut sys = System::new_with_specifics(
+        RefreshKind::nothing()
+            .with_memory(MemoryRefreshKind::everything())
+            .with_cpu(CpuRefreshKind::nothing()),
+    );
 
     let pid = Pid::from_u32(std::process::id());
     sys.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);

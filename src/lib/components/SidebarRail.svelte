@@ -57,10 +57,10 @@
 
 <aside class="rail" aria-label="Navegación principal">
   <div class="brand">
-    <img src="/assets/amora-logo.jpg" alt="Logo de AmoraLauncher" class="brand-logo" />
+    <img src="/assets/amora-logo.webp" alt="Logo de AmoraLauncher" class="brand-logo" />
     <div class="brand-copy">
       <span class="brand-name">Amora</span>
-      <span class="brand-sub mono">v{updateInfo?.currentVersion ?? "0.2.1"} · Rust</span>
+      <span class="brand-sub mono">v{updateInfo?.currentVersion ?? "0.2.2"} · Rust</span>
     </div>
   </div>
 

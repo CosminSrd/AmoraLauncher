@@ -20,6 +20,7 @@
   let section = $state<"worlds" | "screenshots">("worlds");
   let worlds = $state<WorldEntry[]>([]);
   let screenshots = $state<ScreenshotEntry[]>([]);
+  let shotLimit = $state(12);
   let loading = $state(false);
   let backingUpWorld = $state<string | null>(null);
   let toast = $state("");
@@ -31,7 +32,7 @@
     try {
       const [w, s] = await Promise.all([
         listInstanceWorlds(profile.id),
-        listInstanceScreenshots(profile.id),
+        listInstanceScreenshots(profile.id, shotLimit),
       ]);
       worlds = w;
       screenshots = s;
@@ -40,8 +41,14 @@
     }
   }
 
+  async function loadMoreShots() {
+    shotLimit += 12;
+    screenshots = await listInstanceScreenshots(profile.id, shotLimit);
+  }
+
   $effect(() => {
     void profile.id;
+    shotLimit = 12;
     refreshAll();
   });
 
@@ -204,6 +211,13 @@
         </article>
       {/each}
     </div>
+    {#if screenshots.length === shotLimit && shotLimit < 48}
+      <div class="load-more-wrap">
+        <button type="button" class="btn-secondary" onclick={loadMoreShots}>
+          Cargar más capturas
+        </button>
+      </div>
+    {/if}
   {/if}
 
   {#if lightbox}
@@ -447,6 +461,12 @@
     padding: 0 10px;
     font-size: 0.76rem;
     flex-shrink: 0;
+  }
+
+  .load-more-wrap {
+    display: flex;
+    justify-content: center;
+    padding-bottom: 12px;
   }
 
   .lightbox-backdrop {

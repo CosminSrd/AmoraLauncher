@@ -102,6 +102,7 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub data_dir: PathBuf,
     pub discord: crate::discord::DiscordRpcManager,
+    pub java_cache: Mutex<Option<Vec<crate::models::JavaRuntime>>>,
 }
 
 impl AppState {
@@ -120,6 +121,12 @@ impl AppState {
             .and_then(|raw| serde_json::from_str::<PersistedState>(&raw).ok())
             .unwrap_or_default();
 
+        // Transparently decrypt Windows DPAPI protected Microsoft tokens on load
+        loaded.active_account.access_token =
+            crate::security::unprotect_secret(&loaded.active_account.access_token);
+        loaded.active_account.refresh_token =
+            crate::security::unprotect_secret(&loaded.active_account.refresh_token);
+
         for prof in &mut loaded.profiles {
             if prof.loader_version.as_deref() == Some("0.16.10") {
                 prof.loader_version = None;
@@ -129,7 +136,11 @@ impl AppState {
         let discord_enabled = loaded.settings.discord_rpc;
 
         let http = reqwest::Client::builder()
-            .user_agent("CosminSrd/AmoraLauncher/0.2.1 (https://github.com/CosminSrd/AmoraLauncher)")
+            .user_agent("CosminSrd/AmoraLauncher/0.2.2 (https://github.com/CosminSrd/AmoraLauncher)")
+            .https_only(true)
+            .tcp_nodelay(true)
+            .pool_max_idle_per_host(12)
+            .http2_adaptive_window(true)
             .connect_timeout(Duration::from_secs(15))
             .read_timeout(Duration::from_secs(60))
             .build()
@@ -140,15 +151,45 @@ impl AppState {
             http,
             data_dir: base_dir,
             discord: crate::discord::DiscordRpcManager::new(discord_enabled),
+            java_cache: Mutex::new(None),
         }
     }
 
+    pub fn cached_java_runtimes(&self) -> Vec<crate::models::JavaRuntime> {
+        if let Ok(guard) = self.java_cache.lock() {
+            if let Some(ref cached) = *guard {
+                return cached.clone();
+            }
+        }
+        let fresh = detect_java_runtimes();
+        if let Ok(mut guard) = self.java_cache.lock() {
+            *guard = Some(fresh.clone());
+        }
+        fresh
+    }
+
+    pub fn rescan_java_runtimes(&self) -> Vec<crate::models::JavaRuntime> {
+        let fresh = detect_java_runtimes();
+        if let Ok(mut guard) = self.java_cache.lock() {
+            *guard = Some(fresh.clone());
+        }
+        fresh
+    }
+
     pub fn save(&self) -> Result<(), String> {
-        let guard = self
+        let mut snapshot = self
             .inner
             .lock()
-            .map_err(|_| "Error bloqueando estado del launcher".to_string())?;
-        let serialized = serde_json::to_string_pretty(&*guard)
+            .map_err(|_| "Error bloqueando estado del launcher".to_string())?
+            .clone();
+
+        // Encrypt sensitive OAuth tokens using Windows DPAPI before persisting to disk
+        snapshot.active_account.access_token =
+            crate::security::protect_secret(&snapshot.active_account.access_token);
+        snapshot.active_account.refresh_token =
+            crate::security::protect_secret(&snapshot.active_account.refresh_token);
+
+        let serialized = serde_json::to_string_pretty(&snapshot)
             .map_err(|e| format!("Error serializando configuración: {}", e))?;
         std::fs::write(self.data_dir.join("state.json"), serialized)
             .map_err(|e| format!("Error guardando state.json: {}", e))
@@ -160,9 +201,9 @@ pub fn build_launch_preview(
     profile: &LauncherProfile,
     account: &Account,
     settings: &LauncherSettings,
+    runtimes: &[crate::models::JavaRuntime],
 ) -> LaunchPreview {
     let required_java = required_java_for_mc(&profile.mc_version);
-    let runtimes = detect_java_runtimes();
 
     let chosen_java = settings
         .selected_java_path
@@ -410,6 +451,7 @@ pub async fn run_launch_pipeline(
                     if let Some(win) = app_hide.get_webview_window("main") {
                         let _ = win.hide();
                     }
+                    crate::security::trim_process_working_set();
                 }))
             } else {
                 None

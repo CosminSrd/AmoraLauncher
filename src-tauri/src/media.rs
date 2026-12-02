@@ -183,11 +183,15 @@ pub fn create_world_backup(
     })
 }
 
-/// Lists the 36 most recent screenshots in `instances/<profile_id>/screenshots/` with inline data URLs.
-pub fn list_screenshots(data_dir: &Path, profile_id: &str) -> Vec<ScreenshotEntry> {
+/// Lists the most recent screenshots in `instances/<profile_id>/screenshots/` with bounded pagination
+/// to prevent large RAM spikes when an instance has dozens of high-res PNG captures.
+pub fn list_screenshots(data_dir: &Path, profile_id: &str, limit: usize) -> Vec<ScreenshotEntry> {
+    let Ok(safe_id) = crate::security::validate_safe_id(profile_id) else {
+        return Vec::new();
+    };
     let dir = data_dir
         .join("instances")
-        .join(profile_id)
+        .join(safe_id)
         .join("screenshots");
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Vec::new();
@@ -214,9 +218,10 @@ pub fn list_screenshots(data_dir: &Path, profile_id: &str) -> Vec<ScreenshotEntr
     }
 
     files.sort_by(|a, b| b.0.cmp(&a.0));
+    let cap = limit.clamp(1, 48);
 
-    let mut result = Vec::new();
-    for (modified, path, size_bytes) in files.into_iter().take(36) {
+    let mut result = Vec::with_capacity(cap.min(files.len()));
+    for (modified, path, size_bytes) in files.into_iter().take(cap) {
         let Ok(bytes) = std::fs::read(&path) else {
             continue;
         };
@@ -253,7 +258,8 @@ pub fn open_instance_folder(
     profile_id: &str,
     subfolder: Option<&str>,
 ) -> Result<(), String> {
-    let mut target = data_dir.join("instances").join(profile_id);
+    let safe_id = crate::security::validate_safe_id(profile_id)?;
+    let mut target = data_dir.join("instances").join(safe_id);
     if let Some(sub) = subfolder.filter(|s| !s.trim().is_empty()) {
         if sub.contains("..") || sub.contains('/') || sub.contains('\\') {
             return Err("Subcarpeta inválida.".to_string());

@@ -150,7 +150,7 @@
   <!-- Hero Showcase -->
   <div class="hero-card">
     <img
-      src="/assets/hero-banner.jpg"
+      src="/assets/hero-banner.webp"
       alt="Paisaje nocturno de Minecraft en AmoraLauncher"
       class="hero-bg"
     />

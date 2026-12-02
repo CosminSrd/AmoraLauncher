@@ -577,8 +577,8 @@ export async function launchProfile(profileId?: string): Promise<LaunchPreview> 
 export async function checkForUpdates(): Promise<UpdateInfo> {
   if (isTauri()) return invoke<UpdateInfo>("check_for_updates");
   return {
-    currentVersion: "0.2.1",
-    latestVersion: "0.2.1",
+    currentVersion: "0.2.2",
+    latestVersion: "0.2.2",
     updateAvailable: false,
     releaseNotes: "",
     releaseUrl: "https://github.com/CosminSrd/AmoraLauncher/releases",
@@ -614,8 +614,13 @@ export async function backupInstanceWorld(
   throw new Error("Los backups .zip funcionan en la aplicación de escritorio.");
 }
 
-export async function listInstanceScreenshots(profileId: string): Promise<ScreenshotEntry[]> {
-  if (isTauri()) return invoke<ScreenshotEntry[]>("list_instance_screenshots", { profileId });
+export async function listInstanceScreenshots(
+  profileId: string,
+  limit = 12,
+): Promise<ScreenshotEntry[]> {
+  if (isTauri()) {
+    return invoke<ScreenshotEntry[]>("list_instance_screenshots", { profileId, limit });
+  }
   return [];
 }
 

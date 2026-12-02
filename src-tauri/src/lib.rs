@@ -6,6 +6,7 @@ pub mod launcher;
 pub mod media;
 pub mod minecraft;
 pub mod models;
+pub mod security;
 pub mod system;
 pub mod updater;
 pub mod versions;
@@ -21,7 +22,7 @@ use models::{
     LauncherSettings, McVersionEntry, Modloader, ModrinthMod, ScreenshotEntry, SystemTelemetry,
     UpdateInfo, WorldEntry,
 };
-use system::{collect_system_telemetry, detect_java_runtimes};
+use system::collect_system_telemetry;
 use tauri::{AppHandle, State};
 use updater::{apply_self_update, check_github_update};
 use versions::{fetch_minecraft_versions, search_modrinth_projects};
@@ -41,8 +42,8 @@ fn get_system_telemetry() -> SystemTelemetry {
 }
 
 #[tauri::command]
-fn scan_java_runtimes() -> Vec<JavaRuntime> {
-    detect_java_runtimes()
+fn scan_java_runtimes(state: State<'_, AppState>) -> Vec<JavaRuntime> {
+    state.rescan_java_runtimes()
 }
 
 #[tauri::command]
@@ -159,6 +160,7 @@ fn upsert_profile(
     set_active: bool,
     state: State<'_, AppState>,
 ) -> Result<PersistedState, String> {
+    security::validate_safe_id(&profile.id)?;
     let snapshot = {
         let mut guard = state
             .inner
@@ -202,6 +204,7 @@ fn preview_launch_command(
     profile_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<LaunchPreview, String> {
+    let runtimes = state.cached_java_runtimes();
     let guard = state
         .inner
         .lock()
@@ -219,6 +222,7 @@ fn preview_launch_command(
         profile,
         &guard.active_account,
         &guard.settings,
+        &runtimes,
     ))
 }
 
@@ -228,6 +232,7 @@ async fn launch_profile(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<LaunchPreview, String> {
+    let runtimes = state.cached_java_runtimes();
     let (preview, profile, account, settings) = {
         let mut guard = state
             .inner
@@ -244,7 +249,7 @@ async fn launch_profile(
         let profile = guard.profiles[idx].clone();
         let account = guard.active_account.clone();
         let settings = guard.settings.clone();
-        let preview = build_launch_preview(&state.data_dir, &profile, &account, &settings);
+        let preview = build_launch_preview(&state.data_dir, &profile, &account, &settings, &runtimes);
         (preview, profile, account, settings)
     };
     let _ = state.save();
@@ -301,10 +306,12 @@ async fn backup_instance_world(
 #[tauri::command]
 async fn list_instance_screenshots(
     profile_id: String,
+    limit: Option<usize>,
     state: State<'_, AppState>,
 ) -> Result<Vec<ScreenshotEntry>, String> {
     let data_dir = state.data_dir.clone();
-    tokio::task::spawn_blocking(move || list_screenshots(&data_dir, &profile_id))
+    let cap = limit.unwrap_or(12);
+    tokio::task::spawn_blocking(move || list_screenshots(&data_dir, &profile_id, cap))
         .await
         .map_err(|e| format!("Error cargando screenshots: {}", e))
 }

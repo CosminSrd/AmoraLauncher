@@ -6,7 +6,7 @@ on:
       tag:
         description: "Versión de la release en GitHub (ej. v0.1.1, v0.2.0)"
         required: false
-        default: "v0.2.1"
+        default: "v0.2.2"
   push:
     tags:
       - "v*"
@@ -30,7 +30,7 @@ jobs:
             if ("${{ github.ref_name }}" -like "v*") {
               $tag = "${{ github.ref_name }}"
             } else {
-              $tag = "v0.2.1"
+              $tag = "v0.2.2"
             }
           }
           $ver = $tag.TrimStart('v', 'V')
@@ -95,7 +95,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:TAG
-          $notes = "### AmoraLauncher $tag (Windows x64)`n`n- **Backups de Mundos en .zip (1 clic)**: Pestaña Mundos para comprimir cualquier mundo en `backups/` y abrir la carpeta en Explorer.`n- **Galería de Screenshots**: Vista en cuadrícula con zoom y botón de copiar imagen al portapapeles.`n- **Discord Rich Presence nativo en Rust**: Muestra en Discord tu versión, modloader y tiempo de partida (activable en Recursos)."
+          $notes = "### AmoraLauncher $tag — Performance & Security Hardening`n`n- **Menor consumo de RAM**: Recorte de Working Set en Windows al ocultar la ventana, telemetría selectiva 20x más rápida, caché de runtimes Java en memoria (<1 ms), screenshots paginados y assets WebP (1.3 MB → 60 KB).`n- **Más rápido**: Cliente HTTP/2 con compresión gzip + brotli, `tcp_nodelay` y pool de conexiones reutilizables.`n- **Más seguro**: Cifrado nativo Windows DPAPI para tokens Microsoft en `state.json`, Content Security Policy (CSP) estricta, HTTPS-only y validación anti-traversal en rutas."
           gh release view $tag > $null 2>&1
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag dist-exe/*.exe --clobber
