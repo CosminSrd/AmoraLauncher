@@ -207,17 +207,17 @@
         {/each}
       </div>
 
-      <label class="toggle-row" for="toggle-close-on-launch">
+      <label class="toggle-row" for="toggle-hide-on-launch">
         <div>
-          <strong>Cerrar AmoraLauncher al abrir Minecraft</strong>
-          <span>Libera el 100% de la memoria del launcher mientras estás dentro de la partida.</span>
+          <strong>Ocultar AmoraLauncher al jugar y reabrirlo al salir</strong>
+          <span>Suspende la ventana mientras juegas (0% CPU/GPU) y vuelve a mostrar el launcher automáticamente al cerrar Minecraft.</span>
         </div>
         <input
-          id="toggle-close-on-launch"
+          id="toggle-hide-on-launch"
           type="checkbox"
-          checked={settings.closeOnLaunch}
+          checked={settings.hideOnLaunch}
           onchange={(e) =>
-            updateField("closeOnLaunch", (e.currentTarget as HTMLInputElement).checked)}
+            updateField("hideOnLaunch", (e.currentTarget as HTMLInputElement).checked)}
         />
       </label>
     </article>

@@ -94,6 +94,10 @@ pub struct SystemTelemetry {
     pub arch: String,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LauncherSettings {
@@ -101,6 +105,9 @@ pub struct LauncherSettings {
     pub jvm_preset: String,
     pub custom_jvm_args: String,
     pub selected_java_path: Option<String>,
+    #[serde(default = "default_true")]
+    pub hide_on_launch: bool,
+    #[serde(default)]
     pub close_on_launch: bool,
     pub show_snapshots: bool,
     pub concurrent_downloads: u8,
@@ -113,7 +120,8 @@ impl Default for LauncherSettings {
             jvm_preset: "auto_optimized".to_string(),
             custom_jvm_args: String::new(),
             selected_java_path: None,
-            close_on_launch: true,
+            hide_on_launch: true,
+            close_on_launch: false,
             show_snapshots: false,
             concurrent_downloads: 8,
         }

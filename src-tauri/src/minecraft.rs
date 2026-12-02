@@ -15,7 +15,7 @@ pub struct PreparedLaunch {
     pub instance_dir: PathBuf,
     pub downloaded_files: usize,
     pub cached_files: usize,
-    pub close_on_launch: bool,
+    pub hide_on_launch: bool,
 }
 
 #[derive(Deserialize)]
@@ -856,7 +856,7 @@ where
         instance_dir,
         downloaded_files: dl_stats.downloaded,
         cached_files: dl_stats.cached,
-        close_on_launch: settings.close_on_launch,
+        hide_on_launch: settings.hide_on_launch,
     })
 }
 

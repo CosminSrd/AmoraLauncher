@@ -9,7 +9,7 @@ use chrono::Local;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command as AsyncCommand;
 use tokio::time::Duration;
@@ -343,21 +343,45 @@ pub async fn run_launch_pipeline(
                 });
             }
 
-            if prepared.close_on_launch {
-                let app_exit = app.clone();
-                tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_secs(6)).await;
-                    app_exit.exit(0);
-                });
+            let hide_handle = if prepared.hide_on_launch {
+                let app_hide = app.clone();
+                Some(tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    if let Some(win) = app_hide.get_webview_window("main") {
+                        let _ = win.hide();
+                    }
+                }))
+            } else {
+                None
+            };
+
+            let wait_result = child.wait().await;
+
+            // Cancel pending hide timer if Minecraft closed quickly
+            if let Some(handle) = hide_handle {
+                handle.abort();
             }
 
-            match child.wait().await {
+            // Restore and focus AmoraLauncher window immediately after Minecraft closes
+            if prepared.hide_on_launch {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.show();
+                    let _ = win.unminimize();
+                    let _ = win.set_always_on_top(true);
+                    let _ = win.set_focus();
+                    let _ = win.set_always_on_top(false);
+                }
+            }
+
+            emit_progress(&app, "Listo", 0, false);
+
+            match wait_result {
                 Ok(status) => {
                     emit_log(
                         &app,
                         "INFO",
                         "AmoraCore",
-                        format!("Minecraft finalizó con estado: {}", status),
+                        format!("Minecraft se cerró ({}). Ventana del launcher restaurada.", status),
                     );
                 }
                 Err(e) => {

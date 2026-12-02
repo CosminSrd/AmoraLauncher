@@ -55,6 +55,7 @@ export interface LauncherSettings {
   jvmPreset: "auto_optimized" | "zgc" | "aikar_g1gc" | "low_ram";
   customJvmArgs: string;
   selectedJavaPath: string | null;
+  hideOnLaunch: boolean;
   closeOnLaunch: boolean;
   showSnapshots: boolean;
   concurrentDownloads: number;
