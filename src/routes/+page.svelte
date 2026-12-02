@@ -1,0 +1,216 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import AccountModal from "$lib/components/AccountModal.svelte";
+  import ConsoleView from "$lib/components/ConsoleView.svelte";
+  import ModsView from "$lib/components/ModsView.svelte";
+  import PlayView from "$lib/components/PlayView.svelte";
+  import SettingsView from "$lib/components/SettingsView.svelte";
+  import SidebarRail from "$lib/components/SidebarRail.svelte";
+  import {
+    getLauncherState,
+    getSystemTelemetry,
+    launchProfile,
+    listMcVersions,
+    previewLaunchCommand,
+    saveSettings,
+    scanJavaRuntimes,
+    selectActiveProfile,
+    subscribeLauncherEvents,
+    upsertProfile,
+  } from "$lib/ipc";
+  import type {
+    Account,
+    JavaRuntime,
+    LauncherProfile,
+    LauncherSettings,
+    LaunchPreview,
+    LaunchProgressEvent,
+    LogEvent,
+    McVersionEntry,
+    NavTab,
+    PersistedState,
+    SystemTelemetry,
+  } from "$lib/types";
+
+  let activeTab = $state<NavTab>("play");
+  let showAccountModal = $state(false);
+
+  let appState = $state<PersistedState | null>(null);
+  let telemetry = $state<SystemTelemetry | null>(null);
+  let javaRuntimes = $state<JavaRuntime[]>([]);
+  let versions = $state<McVersionEntry[]>([]);
+  let launchPreview = $state<LaunchPreview | null>(null);
+  let logs = $state<LogEvent[]>([]);
+  let progress = $state<LaunchProgressEvent>({
+    stage: "Listo",
+    percent: 0,
+    active: false,
+  });
+
+  let activeProfile = $derived.by(() => {
+    if (!appState) return null;
+    return (
+      appState.profiles.find((p) => p.id === appState!.activeProfileId) ??
+      appState.profiles[0]
+    );
+  });
+
+  async function refreshPreview(profileId?: string) {
+    launchPreview = await previewLaunchCommand(profileId);
+  }
+
+  onMount(() => {
+    let cleanupEvents: (() => void) | undefined;
+
+    (async () => {
+      const [loadedState, sysInfo, runtimes, mcVers] = await Promise.all([
+        getLauncherState(),
+        getSystemTelemetry(),
+        scanJavaRuntimes(),
+        listMcVersions(false),
+      ]);
+
+      appState = loadedState;
+      telemetry = sysInfo;
+      javaRuntimes = runtimes;
+      versions = mcVers;
+      await refreshPreview(loadedState.activeProfileId);
+
+      cleanupEvents = await subscribeLauncherEvents(
+        (logEv) => {
+          logs = [...logs.slice(-299), logEv];
+        },
+        (progEv) => {
+          progress = progEv;
+        },
+      );
+    })();
+
+    return () => {
+      cleanupEvents?.();
+    };
+  });
+
+  async function handleSelectProfile(profileId: string) {
+    appState = await selectActiveProfile(profileId);
+    await refreshPreview(profileId);
+  }
+
+  async function handleUpsertProfile(profile: LauncherProfile, setActive: boolean) {
+    appState = await upsertProfile(profile, setActive);
+    await refreshPreview(setActive ? profile.id : appState.activeProfileId);
+  }
+
+  async function handleSaveSettings(next: LauncherSettings) {
+    if (!appState) return;
+    const saved = await saveSettings(next);
+    appState = { ...appState, settings: saved };
+    await refreshPreview(appState.activeProfileId);
+  }
+
+  async function handleRescanJava() {
+    javaRuntimes = await scanJavaRuntimes();
+    await refreshPreview(appState?.activeProfileId);
+  }
+
+  async function handleLaunch() {
+    if (!activeProfile) return;
+    progress = { stage: "Iniciando...", percent: 5, active: true };
+    launchPreview = await launchProfile(activeProfile.id);
+  }
+
+  function handleAccountChanged(updated: Account) {
+    if (!appState) return;
+    appState = { ...appState, activeAccount: updated };
+    void refreshPreview(appState.activeProfileId);
+  }
+</script>
+
+{#if appState && activeProfile}
+  <div class="launcher-shell">
+    <SidebarRail
+      {activeTab}
+      account={appState.activeAccount}
+      {telemetry}
+      logCount={logs.length}
+      onSelectTab={(t) => (activeTab = t)}
+      onOpenAccount={() => (showAccountModal = true)}
+    />
+
+    <main class="workspace">
+      {#if activeTab === "play"}
+        <PlayView
+          profiles={appState.profiles}
+          {activeProfile}
+          {versions}
+          allocatedRamMb={appState.settings.allocatedRamMb}
+          {launchPreview}
+          {progress}
+          onSelectProfile={handleSelectProfile}
+          onSaveProfile={handleUpsertProfile}
+          onLaunch={handleLaunch}
+          onOpenMods={() => (activeTab = "mods")}
+        />
+      {:else if activeTab === "mods"}
+        <ModsView
+          profile={activeProfile}
+          onUpdateProfile={(updated) => handleUpsertProfile(updated, true)}
+        />
+      {:else if activeTab === "settings"}
+        <SettingsView
+          settings={appState.settings}
+          {telemetry}
+          {javaRuntimes}
+          {launchPreview}
+          onSaveSettings={handleSaveSettings}
+          onRescanJava={handleRescanJava}
+        />
+      {:else}
+        <ConsoleView
+          {logs}
+          {launchPreview}
+          onClearLogs={() => (logs = [])}
+          onTriggerTestLaunch={handleLaunch}
+        />
+      {/if}
+    </main>
+
+    {#if showAccountModal}
+      <AccountModal
+        account={appState.activeAccount}
+        onClose={() => (showAccountModal = false)}
+        onAccountChanged={handleAccountChanged}
+      />
+    {/if}
+  </div>
+{:else}
+  <div class="boot-loader">
+    <span class="mono">Cargando AmoraLauncher...</span>
+  </div>
+{/if}
+
+<style>
+  .launcher-shell {
+    display: flex;
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    background: var(--bg-canvas);
+  }
+
+  .workspace {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  .boot-loader {
+    width: 100vw;
+    height: 100vh;
+    display: grid;
+    place-items: center;
+    color: var(--text-muted);
+    font-size: 0.85rem;
+  }
+</style>

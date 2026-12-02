@@ -1,0 +1,222 @@
+pub mod auth;
+pub mod launcher;
+pub mod models;
+pub mod system;
+pub mod versions;
+
+use auth::{create_offline_account, request_microsoft_device_code};
+use launcher::{build_launch_preview, run_launch_pipeline, AppState, PersistedState};
+use models::{
+    Account, DeviceCodePrompt, JavaRuntime, LaunchPreview, LauncherProfile, LauncherSettings,
+    McVersionEntry, Modloader, ModrinthMod, SystemTelemetry,
+};
+use system::{collect_system_telemetry, detect_java_runtimes};
+use tauri::{AppHandle, State};
+use versions::{fetch_minecraft_versions, search_modrinth_mods};
+
+#[tauri::command]
+fn get_launcher_state(state: State<'_, AppState>) -> Result<PersistedState, String> {
+    let guard = state
+        .inner
+        .lock()
+        .map_err(|_| "No se pudo leer el estado interno".to_string())?;
+    Ok(guard.clone())
+}
+
+#[tauri::command]
+fn get_system_telemetry() -> SystemTelemetry {
+    collect_system_telemetry()
+}
+
+#[tauri::command]
+fn scan_java_runtimes() -> Vec<JavaRuntime> {
+    detect_java_runtimes()
+}
+
+#[tauri::command]
+async fn list_mc_versions(
+    include_snapshots: bool,
+    state: State<'_, AppState>,
+) -> Result<Vec<McVersionEntry>, String> {
+    let client = state.http.clone();
+    Ok(fetch_minecraft_versions(&client, include_snapshots).await)
+}
+
+#[tauri::command]
+async fn search_mods(
+    query: String,
+    mc_version: String,
+    loader: Modloader,
+    state: State<'_, AppState>,
+) -> Result<Vec<ModrinthMod>, String> {
+    let client = state.http.clone();
+    Ok(search_modrinth_mods(&client, &query, &mc_version, &loader).await)
+}
+
+#[tauri::command]
+fn set_offline_account(username: String, state: State<'_, AppState>) -> Result<Account, String> {
+    let account = create_offline_account(&username)?;
+    {
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "Error actualizando cuenta".to_string())?;
+        guard.active_account = account.clone();
+    }
+    state.save()?;
+    Ok(account)
+}
+
+#[tauri::command]
+async fn start_microsoft_login(state: State<'_, AppState>) -> Result<DeviceCodePrompt, String> {
+    let client = state.http.clone();
+    request_microsoft_device_code(&client).await
+}
+
+#[tauri::command]
+fn save_settings(
+    settings: LauncherSettings,
+    state: State<'_, AppState>,
+) -> Result<LauncherSettings, String> {
+    {
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "Error actualizando ajustes".to_string())?;
+        guard.settings = settings.clone();
+    }
+    state.save()?;
+    Ok(settings)
+}
+
+#[tauri::command]
+fn upsert_profile(
+    profile: LauncherProfile,
+    set_active: bool,
+    state: State<'_, AppState>,
+) -> Result<PersistedState, String> {
+    let snapshot = {
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "Error guardando perfil".to_string())?;
+        if let Some(existing) = guard.profiles.iter_mut().find(|p| p.id == profile.id) {
+            *existing = profile.clone();
+        } else {
+            guard.profiles.insert(0, profile.clone());
+        }
+        if set_active {
+            guard.active_profile_id = profile.id;
+        }
+        guard.clone()
+    };
+    state.save()?;
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn select_active_profile(
+    profile_id: String,
+    state: State<'_, AppState>,
+) -> Result<PersistedState, String> {
+    let snapshot = {
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "Error cambiando perfil".to_string())?;
+        if guard.profiles.iter().any(|p| p.id == profile_id) {
+            guard.active_profile_id = profile_id;
+        }
+        guard.clone()
+    };
+    state.save()?;
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn preview_launch_command(
+    profile_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<LaunchPreview, String> {
+    let guard = state
+        .inner
+        .lock()
+        .map_err(|_| "Error leyendo estado".to_string())?;
+    let target_id = profile_id.unwrap_or_else(|| guard.active_profile_id.clone());
+    let profile = guard
+        .profiles
+        .iter()
+        .find(|p| p.id == target_id)
+        .or_else(|| guard.profiles.first())
+        .ok_or_else(|| "No hay perfiles configurados".to_string())?;
+
+    Ok(build_launch_preview(
+        &state.data_dir,
+        profile,
+        &guard.active_account,
+        &guard.settings,
+    ))
+}
+
+#[tauri::command]
+async fn launch_profile(
+    profile_id: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<LaunchPreview, String> {
+    let (preview, profile) = {
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "Error leyendo estado".to_string())?;
+        let target_id = profile_id.unwrap_or_else(|| guard.active_profile_id.clone());
+        let idx = guard
+            .profiles
+            .iter()
+            .position(|p| p.id == target_id)
+            .unwrap_or(0);
+
+        guard.profiles[idx].last_played = Some("Hace un momento".to_string());
+        let profile = guard.profiles[idx].clone();
+        let preview = build_launch_preview(
+            &state.data_dir,
+            &profile,
+            &guard.active_account,
+            &guard.settings,
+        );
+        (preview, profile)
+    };
+    let _ = state.save();
+
+    let preview_for_task = preview.clone();
+    tokio::spawn(async move {
+        run_launch_pipeline(app, preview_for_task, profile).await;
+    });
+
+    Ok(preview)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app_state = AppState::init();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .manage(app_state)
+        .invoke_handler(tauri::generate_handler![
+            get_launcher_state,
+            get_system_telemetry,
+            scan_java_runtimes,
+            list_mc_versions,
+            search_mods,
+            set_offline_account,
+            start_microsoft_login,
+            save_settings,
+            upsert_profile,
+            select_active_profile,
+            preview_launch_command,
+            launch_profile
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running AmoraLauncher");
+}

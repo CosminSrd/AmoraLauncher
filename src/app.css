@@ -1,0 +1,234 @@
+:root {
+  /* Tactile Basalt & Moss Obsidian Palette (Zero Purple) */
+  --bg-canvas: hsl(156, 10%, 6%);
+  --bg-rail: hsl(156, 10%, 7.5%);
+  --bg-surface: hsl(156, 8%, 10%);
+  --bg-elevated: hsl(156, 7%, 13%);
+  --bg-interactive: hsl(156, 6%, 16.5%);
+  --bg-interactive-hover: hsl(156, 6%, 20%);
+
+  /* Text Hierarchy */
+  --text-primary: hsl(150, 14%, 95%);
+  --text-secondary: hsl(152, 8%, 70%);
+  --text-muted: hsl(152, 6%, 50%);
+  --text-on-accent: hsl(158, 28%, 6%);
+
+  /* Signature Emerald Jade & Warm Lantern Accents */
+  --accent-primary: hsl(152, 56%, 46%);
+  --accent-primary-hover: hsl(152, 60%, 52%);
+  --accent-soft: hsla(152, 56%, 46%, 0.14);
+  --accent-amber: hsl(36, 86%, 56%);
+  --accent-amber-soft: hsla(36, 86%, 56%, 0.14);
+  --danger: hsl(4, 76%, 58%);
+  --danger-soft: hsla(4, 76%, 58%, 0.14);
+
+  /* Hairlines & Tactile Depth */
+  --border-subtle: hsla(150, 14%, 85%, 0.07);
+  --border-strong: hsla(150, 14%, 85%, 0.14);
+  --bevel-top: inset 0 1px 0 hsla(0, 0%, 100%, 0.05);
+  --shadow-panel: 0 12px 32px -8px hsla(160, 30%, 2%, 0.55);
+  --shadow-modal: 0 24px 64px -12px hsla(160, 40%, 2%, 0.8);
+
+  /* Typography */
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Radii & Transitions */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --ease-snappy: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+/* Subtle tactile surface grain (prevents flat plastic surfaces) */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  opacity: 0.024;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  background: none;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: hsla(150, 10%, 70%, 0.16);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: hsla(150, 10%, 70%, 0.28);
+}
+
+/* Reusable Primitives */
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.surface-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--bevel-top);
+  border-radius: var(--radius-md);
+}
+
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 24px;
+  height: 46px;
+  border-radius: var(--radius-md);
+  background: var(--accent-primary);
+  color: var(--text-on-accent);
+  font-weight: 700;
+  font-size: 0.95rem;
+  letter-spacing: -0.01em;
+  box-shadow: inset 0 1px 0 hsla(0, 0%, 100%, 0.28), 0 6px 20px -4px hsla(152, 60%, 35%, 0.4);
+  transition: transform 140ms var(--ease-snappy), background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-primary-hover);
+  transform: translateY(-1px);
+  box-shadow: inset 0 1px 0 hsla(0, 0%, 100%, 0.35), 0 10px 24px -4px hsla(152, 60%, 40%, 0.5);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.btn-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 14px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--bevel-top);
+  color: var(--text-primary);
+  font-weight: 500;
+  font-size: 0.85rem;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--bg-interactive);
+  border-color: var(--border-strong);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.badge-emerald {
+  background: var(--accent-soft);
+  color: hsl(152, 62%, 64%);
+  border-color: hsla(152, 56%, 46%, 0.24);
+}
+
+.badge-amber {
+  background: var(--accent-amber-soft);
+  color: hsl(38, 90%, 68%);
+  border-color: hsla(36, 86%, 56%, 0.24);
+}
+
+.input-field,
+.select-field {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.input-field:hover,
+.select-field:hover {
+  border-color: hsla(150, 14%, 85%, 0.24);
+}
+
+.select-field {
+  appearance: none;
+  padding-right: 32px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2399a8a1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}

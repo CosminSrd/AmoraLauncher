@@ -1,0 +1,108 @@
+export type Modloader = "fabric" | "vanilla" | "neoforge" | "forge";
+
+export type OptimizationPreset = "turbo" | "balanced" | "low_resource";
+
+export type NavTab = "play" | "mods" | "settings" | "console";
+
+export interface LauncherProfile {
+  id: string;
+  name: string;
+  mcVersion: string;
+  loader: Modloader;
+  loaderVersion: string | null;
+  optimization: OptimizationPreset;
+  bundlePerfMods: boolean;
+  installedMods: string[];
+  lastPlayed: string | null;
+}
+
+export interface Account {
+  id: string;
+  username: string;
+  uuid: string;
+  kind: "offline" | "microsoft";
+  accessToken: string | null;
+}
+
+export interface DeviceCodePrompt {
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  message: string;
+  configured: boolean;
+}
+
+export interface JavaRuntime {
+  path: string;
+  version: string;
+  major: number;
+  vendor: string;
+  is64bit: boolean;
+}
+
+export interface SystemTelemetry {
+  totalRamMb: number;
+  availableRamMb: number;
+  recommendedRamMb: number;
+  launcherRamMb: number;
+  cpuCores: number;
+  osName: string;
+  arch: string;
+}
+
+export interface LauncherSettings {
+  allocatedRamMb: number;
+  jvmPreset: "auto_optimized" | "zgc" | "aikar_g1gc" | "low_ram";
+  customJvmArgs: string;
+  selectedJavaPath: string | null;
+  closeOnLaunch: boolean;
+  showSnapshots: boolean;
+  concurrentDownloads: number;
+}
+
+export interface PersistedState {
+  activeProfileId: string;
+  profiles: LauncherProfile[];
+  activeAccount: Account;
+  settings: LauncherSettings;
+}
+
+export interface McVersionEntry {
+  id: string;
+  versionType: string;
+  releaseTime: string;
+  recommendedJava: number;
+}
+
+export interface ModrinthMod {
+  projectId: string;
+  slug: string;
+  title: string;
+  description: string;
+  downloads: number;
+  iconUrl: string | null;
+  categories: string[];
+  author: string;
+  recommendedCore: boolean;
+}
+
+export interface LogEvent {
+  timestamp: string;
+  level: "INFO" | "WARN" | "CMD" | "SUCCESS" | string;
+  source: string;
+  message: string;
+}
+
+export interface LaunchProgressEvent {
+  stage: string;
+  percent: number;
+  active: boolean;
+}
+
+export interface LaunchPreview {
+  executable: string;
+  jvmArgs: string[];
+  gameArgs: string[];
+  instanceDir: string;
+  requiredJavaMajor: number;
+}

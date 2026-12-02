@@ -1,0 +1,317 @@
+<script lang="ts">
+  import { searchMods } from "../ipc";
+  import type { LauncherProfile, ModrinthMod } from "../types";
+
+  interface Props {
+    profile: LauncherProfile;
+    onUpdateProfile: (updated: LauncherProfile) => void;
+  }
+
+  let { profile, onUpdateProfile }: Props = $props();
+
+  let query = $state("");
+  let mods = $state<ModrinthMod[]>([]);
+  let loading = $state(false);
+
+  const CORE_STACK = [
+    "sodium",
+    "lithium",
+    "ferrite-core",
+    "immediatelyfast",
+    "entityculling",
+  ];
+
+  async function runSearch() {
+    loading = true;
+    try {
+      mods = await searchMods(query, profile.mcVersion, profile.loader);
+    } finally {
+      loading = false;
+    }
+  }
+
+  $effect(() => {
+    void profile.mcVersion;
+    void profile.loader;
+    runSearch();
+  });
+
+  function toggleMod(slug: string) {
+    const exists = profile.installedMods.includes(slug);
+    const nextMods = exists
+      ? profile.installedMods.filter((m) => m !== slug)
+      : [...profile.installedMods, slug];
+
+    onUpdateProfile({
+      ...profile,
+      installedMods: nextMods,
+    });
+  }
+
+  function applyOptimizationPack() {
+    const merged = Array.from(new Set([...profile.installedMods, ...CORE_STACK]));
+    onUpdateProfile({
+      ...profile,
+      loader: profile.loader === "vanilla" ? "fabric" : profile.loader,
+      bundlePerfMods: true,
+      installedMods: merged,
+    });
+  }
+
+  function formatDownloads(num: number): string {
+    if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
+    if (num >= 1_000) return `${(num / 1_000).toFixed(0)}K`;
+    return String(num);
+  }
+</script>
+
+<section class="mods-screen">
+  <header class="view-header">
+    <div>
+      <h1>Mods y Optimización</h1>
+      <p class="view-sub">
+        Catálogo conectado en directo a <strong>Modrinth API v2</strong> filtrado para
+        <span class="mono">{profile.mcVersion}</span> ({profile.loader.toUpperCase()}).
+      </p>
+    </div>
+
+    <div class="pack-banner surface-card">
+      <div class="pack-info">
+        <span class="badge badge-emerald">1-Click FPS Boost</span>
+        <strong>Pack Base Ultraligero</strong>
+        <span class="pack-desc">Sodium + Lithium + FerriteCore + EntityCulling + ImmediatelyFast</span>
+      </div>
+      <button id="btn-apply-perf-pack" type="button" class="btn-secondary" onclick={applyOptimizationPack}>
+        Activar todo ({CORE_STACK.length})
+      </button>
+    </div>
+  </header>
+
+  <form
+    class="search-bar"
+    onsubmit={(e) => {
+      e.preventDefault();
+      runSearch();
+    }}
+  >
+    <input
+      id="modrinth-search-input"
+      class="input-field"
+      type="search"
+      placeholder="Buscar mods ligeros en Modrinth (ej. Sodium, Iris, Zoomify, FerriteCore)..."
+      bind:value={query}
+    />
+    <button id="btn-modrinth-search" type="submit" class="btn-secondary" disabled={loading}>
+      {loading ? "Buscando..." : "Buscar"}
+    </button>
+  </form>
+
+  <div class="mods-list">
+    {#each mods as mod (mod.projectId)}
+      {@const installed = profile.installedMods.includes(mod.slug)}
+      <article class="mod-row surface-card">
+        <div class="mod-icon-wrap">
+          {#if mod.iconUrl}
+            <img src={mod.iconUrl} alt={mod.title} class="mod-icon" loading="lazy" />
+          {:else}
+            <div class="mod-fallback mono">{mod.title.slice(0, 2).toUpperCase()}</div>
+          {/if}
+        </div>
+
+        <div class="mod-main">
+          <div class="mod-title-line">
+            <h3>{mod.title}</h3>
+            <span class="mod-author">por {mod.author}</span>
+            {#if mod.recommendedCore}
+              <span class="badge badge-emerald">Esencial FPS</span>
+            {/if}
+          </div>
+          <p class="mod-desc">{mod.description}</p>
+        </div>
+
+        <div class="mod-actions">
+          <span class="downloads mono">{formatDownloads(mod.downloads)} descargas</span>
+          <button
+            id="btn-toggle-mod-{mod.slug}"
+            type="button"
+            class={installed ? "btn-installed" : "btn-secondary"}
+            onclick={() => toggleMod(mod.slug)}
+          >
+            {installed ? "✓ Activo" : "+ Añadir"}
+          </button>
+        </div>
+      </article>
+    {/each}
+  </div>
+</section>
+
+<style>
+  .mods-screen {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 24px 28px;
+    overflow-y: auto;
+  }
+
+  .view-header {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  h1 {
+    font-size: 1.45rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+  }
+
+  .view-sub {
+    font-size: 0.86rem;
+    color: var(--text-secondary);
+    margin-top: 3px;
+  }
+
+  .pack-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 18px;
+    background: var(--bg-surface);
+  }
+
+  .pack-info {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .pack-desc {
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+  }
+
+  .search-bar {
+    display: flex;
+    gap: 10px;
+  }
+
+  .mods-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-bottom: 16px;
+  }
+
+  .mod-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 13px 16px;
+    transition: border-color 140ms ease, background-color 140ms ease;
+  }
+
+  .mod-row:hover {
+    border-color: var(--border-strong);
+    background: var(--bg-elevated);
+  }
+
+  .mod-icon-wrap {
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+  }
+
+  .mod-icon,
+  .mod-fallback {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    object-fit: cover;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .mod-fallback {
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    font-size: 0.82rem;
+    color: var(--accent-primary);
+  }
+
+  .mod-main {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .mod-title-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  h3 {
+    font-size: 0.95rem;
+    font-weight: 700;
+  }
+
+  .mod-author {
+    font-size: 0.76rem;
+    color: var(--text-muted);
+  }
+
+  .mod-desc {
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+    margin-top: 3px;
+    display: -webkit-box;
+    line-clamp: 2;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .mod-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .downloads {
+    font-size: 0.73rem;
+    color: var(--text-muted);
+  }
+
+  .btn-installed {
+    height: 34px;
+    padding: 0 14px;
+    border-radius: var(--radius-sm);
+    background: var(--accent-soft);
+    border: 1px solid hsla(152, 56%, 46%, 0.35);
+    color: hsl(152, 65%, 66%);
+    font-weight: 600;
+    font-size: 0.83rem;
+  }
+
+  @media (max-width: 720px) {
+    .pack-banner,
+    .mod-row {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    .mod-actions {
+      width: 100%;
+      flex-direction: row;
+      justify-content: space-between;
+      align-items: center;
+    }
+  }
+</style>

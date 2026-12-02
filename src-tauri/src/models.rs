@@ -1,0 +1,171 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Modloader {
+    Fabric,
+    Vanilla,
+    NeoForge,
+    Forge,
+}
+
+impl Modloader {
+    pub fn as_modrinth_loader(&self) -> &'static str {
+        match self {
+            Modloader::Fabric => "fabric",
+            Modloader::Vanilla => "fabric",
+            Modloader::NeoForge => "neoforge",
+            Modloader::Forge => "forge",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OptimizationPreset {
+    /// Generational ZGC / tuned G1GC + full Sodium/Lithium/FerriteCore stack
+    Turbo,
+    /// Balanced FPS & render fidelity
+    Balanced,
+    /// Minimum memory footprint for 4-8 GB RAM machines
+    LowResource,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LauncherProfile {
+    pub id: String,
+    pub name: String,
+    pub mc_version: String,
+    pub loader: Modloader,
+    pub loader_version: Option<String>,
+    pub optimization: OptimizationPreset,
+    pub bundle_perf_mods: bool,
+    pub installed_mods: Vec<String>,
+    pub last_played: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AccountKind {
+    Offline,
+    Microsoft,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub id: String,
+    pub username: String,
+    pub uuid: String,
+    pub kind: AccountKind,
+    pub access_token: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceCodePrompt {
+    pub user_code: String,
+    pub verification_uri: String,
+    pub expires_in: u64,
+    pub message: String,
+    pub configured: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JavaRuntime {
+    pub path: String,
+    pub version: String,
+    pub major: u32,
+    pub vendor: String,
+    pub is_64bit: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemTelemetry {
+    pub total_ram_mb: u64,
+    pub available_ram_mb: u64,
+    pub recommended_ram_mb: u64,
+    pub launcher_ram_mb: u64,
+    pub cpu_cores: usize,
+    pub os_name: String,
+    pub arch: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LauncherSettings {
+    pub allocated_ram_mb: u64,
+    pub jvm_preset: String,
+    pub custom_jvm_args: String,
+    pub selected_java_path: Option<String>,
+    pub close_on_launch: bool,
+    pub show_snapshots: bool,
+    pub concurrent_downloads: u8,
+}
+
+impl Default for LauncherSettings {
+    fn default() -> Self {
+        Self {
+            allocated_ram_mb: 4096,
+            jvm_preset: "auto_optimized".to_string(),
+            custom_jvm_args: String::new(),
+            selected_java_path: None,
+            close_on_launch: true,
+            show_snapshots: false,
+            concurrent_downloads: 8,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McVersionEntry {
+    pub id: String,
+    pub version_type: String,
+    pub release_time: String,
+    pub recommended_java: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModrinthMod {
+    pub project_id: String,
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    pub downloads: u64,
+    pub icon_url: Option<String>,
+    pub categories: Vec<String>,
+    pub author: String,
+    pub recommended_core: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogEvent {
+    pub timestamp: String,
+    pub level: String,
+    pub source: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchProgressEvent {
+    pub stage: String,
+    pub percent: u8,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchPreview {
+    pub executable: String,
+    pub jvm_args: Vec<String>,
+    pub game_args: Vec<String>,
+    pub instance_dir: String,
+    pub required_java_major: u32,
+}
