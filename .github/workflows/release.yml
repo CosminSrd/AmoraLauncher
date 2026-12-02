@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Versión de la release en GitHub"
+        description: "Versión de la release en GitHub (ej. v0.1.1, v0.2.0)"
         required: false
-        default: "v0.1.0"
+        default: "v0.1.1"
   push:
     tags:
       - "v*"
@@ -21,6 +21,34 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Sync version tag across Cargo.toml, tauri.conf.json & package.json
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.inputs.tag }}"
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            if ("${{ github.ref_name }}" -like "v*") {
+              $tag = "${{ github.ref_name }}"
+            } else {
+              $tag = "v0.1.1"
+            }
+          }
+          $ver = $tag.TrimStart('v', 'V')
+          Write-Host "Sincronizando versión de compilación: $ver (tag: $tag)"
+          "TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $pkg.version = $ver
+          $pkg | ConvertTo-Json -Depth 10 | Set-Content package.json
+
+          $tauri = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $tauri.version = $ver
+          $tauri | ConvertTo-Json -Depth 10 | Set-Content src-tauri/tauri.conf.json
+
+          $cargo = Get-Content src-tauri/Cargo.toml -Raw
+          $cargo = [regex]::Replace($cargo, '(?m)^version\s*=\s*"[^"]+"', "version = `"$ver`"", 1)
+          Set-Content src-tauri/Cargo.toml $cargo
 
       - name: Setup pnpm & Node.js
         uses: pnpm/action-setup@v4
@@ -66,18 +94,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = "${{ github.event.inputs.tag }}"
-          if ([string]::IsNullOrWhiteSpace($tag)) {
-            if ("${{ github.ref_name }}" -like "v*") {
-              $tag = "${{ github.ref_name }}"
-            } else {
-              $tag = "v0.1.0"
-            }
-          }
-          $notes = "### AmoraLauncher $tag (Windows x64)`n`n- **AmoraLauncher-Setup-x64.exe**: Instalador ligero recomendado (crea acceso directo en el Menú Inicio y Escritorio).`n- **AmoraLauncher-Portable-x64.exe**: Ejecutable directo sin instalación (~5 MB, usa WebView2 nativo de Windows 10/11)."
+          $tag = $env:TAG
+          $notes = "### AmoraLauncher $tag (Windows x64)`n`n- **Auto-Actualizador integrado**: A partir de esta versión, AmoraLauncher detecta nuevas versiones automáticamente al abrirse y se actualiza en 1 clic verificando SHA-256 (compatible tanto en modo Instalador como Portable).`n- **AmoraLauncher-Setup-x64.exe**: Instalador ligero (~3.7 MB).`n- **AmoraLauncher-Portable-x64.exe**: Ejecutable directo sin instalar (~8.1 MB)."
           gh release view $tag > $null 2>&1
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag dist-exe/*.exe --clobber
           } else {
-            gh release create $tag dist-exe/*.exe --title "AmoraLauncher $tag" --notes $notes
+            gh release create $tag dist-exe/*.exe --title "AmoraLauncher $tag" --notes $notes --latest
           }

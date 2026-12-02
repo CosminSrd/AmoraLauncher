@@ -7,8 +7,10 @@
   import SettingsView from "$lib/components/SettingsView.svelte";
   import SidebarRail from "$lib/components/SidebarRail.svelte";
   import {
+    checkForUpdates,
     getLauncherState,
     getSystemTelemetry,
+    installUpdate,
     launchProfile,
     listMcVersions,
     previewLaunchCommand,
@@ -30,6 +32,7 @@
     NavTab,
     PersistedState,
     SystemTelemetry,
+    UpdateInfo,
   } from "$lib/types";
 
   let activeTab = $state<NavTab>("play");
@@ -47,6 +50,14 @@
     active: false,
   });
 
+  let updateInfo = $state<UpdateInfo | null>(null);
+  let checkingUpdates = $state(false);
+  let updateProgress = $state<LaunchProgressEvent>({
+    stage: "",
+    percent: 0,
+    active: false,
+  });
+
   let activeProfile = $derived.by(() => {
     if (!appState) return null;
     return (
@@ -57,6 +68,45 @@
 
   async function refreshPreview(profileId?: string) {
     launchPreview = await previewLaunchCommand(profileId);
+  }
+
+  async function handleCheckUpdates() {
+    checkingUpdates = true;
+    try {
+      updateInfo = await checkForUpdates();
+    } catch (err) {
+      logs = [
+        ...logs,
+        {
+          timestamp: new Date().toTimeString().split(" ")[0] + ".000",
+          level: "WARN",
+          source: "AutoUpdater",
+          message: err instanceof Error ? err.message : String(err),
+        },
+      ];
+    } finally {
+      checkingUpdates = false;
+    }
+  }
+
+  async function handleInstallUpdate() {
+    if (!updateInfo?.updateAvailable) return;
+    updateProgress = { stage: "Iniciando actualización...", percent: 5, active: true };
+    try {
+      await installUpdate(updateInfo);
+    } catch (err) {
+      updateProgress = { stage: "", percent: 0, active: false };
+      logs = [
+        ...logs,
+        {
+          timestamp: new Date().toTimeString().split(" ")[0] + ".000",
+          level: "WARN",
+          source: "AutoUpdater",
+          message: err instanceof Error ? err.message : String(err),
+        },
+      ];
+      activeTab = "console";
+    }
   }
 
   onMount(() => {
@@ -83,7 +133,13 @@
         (progEv) => {
           progress = progEv;
         },
+        (updProg) => {
+          updateProgress = updProg;
+        },
       );
+
+      // Non-blocking background update check on startup
+      void handleCheckUpdates();
     })();
 
     return () => {
@@ -133,8 +189,11 @@
       account={appState.activeAccount}
       {telemetry}
       logCount={logs.length}
+      {updateInfo}
+      {updateProgress}
       onSelectTab={(t) => (activeTab = t)}
       onOpenAccount={() => (showAccountModal = true)}
+      onInstallUpdate={handleInstallUpdate}
     />
 
     <main class="workspace">
@@ -162,8 +221,13 @@
           {telemetry}
           {javaRuntimes}
           {launchPreview}
+          {updateInfo}
+          {updateProgress}
+          {checkingUpdates}
           onSaveSettings={handleSaveSettings}
           onRescanJava={handleRescanJava}
+          onCheckUpdates={handleCheckUpdates}
+          onInstallUpdate={handleInstallUpdate}
         />
       {:else}
         <ConsoleView

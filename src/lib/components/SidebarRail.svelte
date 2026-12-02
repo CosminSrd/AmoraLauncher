@@ -1,13 +1,22 @@
 <script lang="ts">
-  import type { Account, NavTab, SystemTelemetry } from "../types";
+  import type {
+    Account,
+    LaunchProgressEvent,
+    NavTab,
+    SystemTelemetry,
+    UpdateInfo,
+  } from "../types";
 
   interface Props {
     activeTab: NavTab;
     account: Account;
     telemetry: SystemTelemetry | null;
     logCount: number;
+    updateInfo: UpdateInfo | null;
+    updateProgress: LaunchProgressEvent;
     onSelectTab: (tab: NavTab) => void;
     onOpenAccount: () => void;
+    onInstallUpdate: () => void;
   }
 
   let {
@@ -15,14 +24,17 @@
     account,
     telemetry,
     logCount,
+    updateInfo,
+    updateProgress,
     onSelectTab,
     onOpenAccount,
+    onInstallUpdate,
   }: Props = $props();
 
   const navItems: Array<{ id: NavTab; label: string; hint: string }> = [
     { id: "play", label: "Jugar", hint: "Instancias y versiones" },
     { id: "mods", label: "Mods", hint: "Modrinth y optimización" },
-    { id: "settings", label: "Recursos", hint: "Java, RAM y flags GC" },
+    { id: "settings", label: "Recursos", hint: "Java, RAM y actualizaciones" },
     { id: "console", label: "Consola", hint: "Logs JVM en vivo" },
   ];
 
@@ -36,7 +48,7 @@
     <img src="/assets/amora-logo.jpg" alt="Logo de AmoraLauncher" class="brand-logo" />
     <div class="brand-copy">
       <span class="brand-name">Amora</span>
-      <span class="brand-sub mono">v0.1 · Rust</span>
+      <span class="brand-sub mono">v{updateInfo?.currentVersion ?? "0.1.1"} · Rust</span>
     </div>
   </div>
 
@@ -89,6 +101,32 @@
   </nav>
 
   <div class="rail-footer">
+    {#if updateInfo?.updateAvailable}
+      <div class="update-banner">
+        <div class="update-row">
+          <span class="update-title">Nueva v{updateInfo.latestVersion}</span>
+          {#if updateProgress.active}
+            <span class="mono update-pct">{updateProgress.percent}%</span>
+          {/if}
+        </div>
+        {#if updateProgress.active}
+          <div class="update-bar-bg">
+            <div class="update-bar-fill" style="width: {updateProgress.percent}%"></div>
+          </div>
+          <span class="update-stage">{updateProgress.stage}</span>
+        {:else}
+          <button
+            id="btn-rail-install-update"
+            type="button"
+            class="update-cta"
+            onclick={onInstallUpdate}
+          >
+            Actualizar y reiniciar
+          </button>
+        {/if}
+      </div>
+    {/if}
+
     {#if telemetry}
       <div class="footprint-pill" title="Consumo actual del proceso AmoraLauncher">
         <span class="status-dot"></span>
@@ -229,6 +267,65 @@
     gap: 10px;
   }
 
+  .update-banner {
+    padding: 10px 11px;
+    border-radius: var(--radius-sm);
+    background: var(--accent-soft);
+    border: 1px solid hsla(152, 56%, 46%, 0.35);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .update-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .update-title {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: hsl(152, 65%, 66%);
+  }
+
+  .update-pct {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+  }
+
+  .update-bar-bg {
+    height: 4px;
+    border-radius: 999px;
+    background: hsla(156, 12%, 8%, 0.6);
+    overflow: hidden;
+  }
+
+  .update-bar-fill {
+    height: 100%;
+    background: var(--accent-primary);
+    transition: width 160ms ease;
+  }
+
+  .update-stage {
+    font-size: 0.7rem;
+    color: var(--text-secondary);
+  }
+
+  .update-cta {
+    height: 28px;
+    border-radius: 6px;
+    background: var(--accent-primary);
+    color: var(--text-on-accent);
+    font-size: 0.76rem;
+    font-weight: 700;
+    transition: background-color 140ms ease;
+  }
+
+  .update-cta:hover {
+    background: var(--accent-primary-hover);
+  }
+
   .footprint-pill {
     display: flex;
     align-items: center;
@@ -322,6 +419,7 @@
     .brand-copy,
     .nav-label,
     .log-counter,
+    .update-banner,
     .footprint-pill,
     .account-meta,
     .chevron {

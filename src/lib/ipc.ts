@@ -14,6 +14,7 @@ import type {
   ModrinthMod,
   PersistedState,
   SystemTelemetry,
+  UpdateInfo,
 } from "./types";
 
 const STORAGE_KEY = "amora_launcher_preview_state_v1";
@@ -522,18 +523,50 @@ export async function launchProfile(profileId?: string): Promise<LaunchPreview> 
   return preview;
 }
 
+export async function checkForUpdates(): Promise<UpdateInfo> {
+  if (isTauri()) return invoke<UpdateInfo>("check_for_updates");
+  return {
+    currentVersion: "0.1.1",
+    latestVersion: "0.1.1",
+    updateAvailable: false,
+    releaseNotes: "",
+    releaseUrl: "https://github.com/CosminSrd/AmoraLauncher/releases",
+    portableUrl: null,
+    portableSha256: null,
+    setupUrl: null,
+    setupSha256: null,
+  };
+}
+
+export async function installUpdate(updateInfo: UpdateInfo): Promise<void> {
+  if (isTauri()) {
+    await invoke<void>("install_update", { updateInfo });
+    return;
+  }
+  if (typeof window !== "undefined") {
+    window.open(updateInfo.releaseUrl, "_blank", "noopener,noreferrer");
+  }
+}
+
 export async function subscribeLauncherEvents(
   onLog: LogCallback,
   onProgress: ProgressCallback,
+  onUpdateProgress?: ProgressCallback,
 ): Promise<UnlistenFn> {
   if (isTauri()) {
     const unLog = await listen<LogEvent>("amora://log", (e) => onLog(e.payload));
     const unProg = await listen<LaunchProgressEvent>("amora://progress", (e) =>
       onProgress(e.payload),
     );
+    const unUpd = onUpdateProgress
+      ? await listen<LaunchProgressEvent>("amora://update-progress", (e) =>
+          onUpdateProgress(e.payload),
+        )
+      : () => {};
     return () => {
       unLog();
       unProg();
+      unUpd();
     };
   }
   browserLogListeners.add(onLog);

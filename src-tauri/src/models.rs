@@ -177,3 +177,17 @@ pub struct LaunchPreview {
     pub instance_dir: String,
     pub required_java_major: u32,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
+    pub release_notes: String,
+    pub release_url: String,
+    pub portable_url: Option<String>,
+    pub portable_sha256: Option<String>,
+    pub setup_url: Option<String>,
+    pub setup_sha256: Option<String>,
+}

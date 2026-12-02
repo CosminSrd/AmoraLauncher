@@ -107,3 +107,15 @@ export interface LaunchPreview {
   instanceDir: string;
   requiredJavaMajor: number;
 }
+
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseNotes: string;
+  releaseUrl: string;
+  portableUrl: string | null;
+  portableSha256: string | null;
+  setupUrl: string | null;
+  setupSha256: string | null;
+}

@@ -3,7 +3,9 @@
     JavaRuntime,
     LauncherSettings,
     LaunchPreview,
+    LaunchProgressEvent,
     SystemTelemetry,
+    UpdateInfo,
   } from "../types";
 
   interface Props {
@@ -11,8 +13,13 @@
     telemetry: SystemTelemetry | null;
     javaRuntimes: JavaRuntime[];
     launchPreview: LaunchPreview | null;
+    updateInfo: UpdateInfo | null;
+    updateProgress: LaunchProgressEvent;
+    checkingUpdates: boolean;
     onSaveSettings: (next: LauncherSettings) => void;
     onRescanJava: () => void;
+    onCheckUpdates: () => void;
+    onInstallUpdate: () => void;
   }
 
   let {
@@ -20,8 +27,13 @@
     telemetry,
     javaRuntimes,
     launchPreview,
+    updateInfo,
+    updateProgress,
+    checkingUpdates,
     onSaveSettings,
     onRescanJava,
+    onCheckUpdates,
+    onInstallUpdate,
   }: Props = $props();
 
   let maxSliderRam = $derived(
@@ -220,6 +232,55 @@
             updateField("hideOnLaunch", (e.currentTarget as HTMLInputElement).checked)}
         />
       </label>
+    </article>
+
+    <!-- Auto-Updater Section -->
+    <article class="panel surface-card">
+      <div class="panel-top">
+        <div>
+          <h2>Actualizador Automático</h2>
+          <p class="panel-hint">
+            Versión instalada: <strong class="mono">v{updateInfo?.currentVersion ?? "0.1.1"}</strong>
+            {#if updateInfo?.updateAvailable}
+              · <span class="badge badge-emerald">v{updateInfo.latestVersion} disponible</span>
+            {:else if updateInfo}
+              · <span class="badge">Estás al día</span>
+            {/if}
+          </p>
+        </div>
+
+        <div class="updater-btns">
+          <button
+            id="btn-check-updates"
+            type="button"
+            class="btn-secondary"
+            disabled={checkingUpdates || updateProgress.active}
+            onclick={onCheckUpdates}
+          >
+            {checkingUpdates ? "Comprobando..." : "Buscar actualizaciones"}
+          </button>
+
+          {#if updateInfo?.updateAvailable}
+            <button
+              id="btn-settings-install-update"
+              type="button"
+              class="btn-primary btn-compact-upd"
+              disabled={updateProgress.active}
+              onclick={onInstallUpdate}
+            >
+              {updateProgress.active
+                ? `${updateProgress.percent}%`
+                : `Actualizar a v${updateInfo.latestVersion}`}
+            </button>
+          {/if}
+        </div>
+      </div>
+
+      {#if updateProgress.active}
+        <div class="flags-preview">
+          <span class="flags-title">{updateProgress.stage}</span>
+        </div>
+      {/if}
     </article>
   </div>
 </section>
@@ -455,6 +516,19 @@
     height: 18px;
     accent-color: var(--accent-primary);
     cursor: pointer;
+  }
+
+  .updater-btns {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .btn-compact-upd {
+    height: 36px;
+    padding: 0 16px;
+    font-size: 0.84rem;
   }
 
   @media (max-width: 760px) {

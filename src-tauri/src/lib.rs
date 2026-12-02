@@ -4,16 +4,18 @@ pub mod launcher;
 pub mod minecraft;
 pub mod models;
 pub mod system;
+pub mod updater;
 pub mod versions;
 
 use auth::{create_offline_account, request_microsoft_device_code};
 use launcher::{build_launch_preview, run_launch_pipeline, AppState, PersistedState};
 use models::{
     Account, DeviceCodePrompt, JavaRuntime, LaunchPreview, LauncherProfile, LauncherSettings,
-    McVersionEntry, Modloader, ModrinthMod, SystemTelemetry,
+    McVersionEntry, Modloader, ModrinthMod, SystemTelemetry, UpdateInfo,
 };
 use system::{collect_system_telemetry, detect_java_runtimes};
 use tauri::{AppHandle, State};
+use updater::{apply_self_update, check_github_update};
 use versions::{fetch_minecraft_versions, search_modrinth_mods};
 
 #[tauri::command]
@@ -197,6 +199,22 @@ async fn launch_profile(
     Ok(preview)
 }
 
+#[tauri::command]
+async fn check_for_updates(state: State<'_, AppState>) -> Result<UpdateInfo, String> {
+    let client = state.http.clone();
+    check_github_update(&client).await
+}
+
+#[tauri::command]
+async fn install_update(
+    update_info: UpdateInfo,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let client = state.http.clone();
+    apply_self_update(app, client, update_info).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app_state = AppState::init();
@@ -216,7 +234,9 @@ pub fn run() {
             upsert_profile,
             select_active_profile,
             preview_launch_command,
-            launch_profile
+            launch_profile,
+            check_for_updates,
+            install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running AmoraLauncher");

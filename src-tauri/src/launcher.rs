@@ -95,6 +95,8 @@ pub struct AppState {
 
 impl AppState {
     pub fn init() -> Self {
+        crate::updater::cleanup_old_executable();
+
         let base_dir = dirs::data_local_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("amora-launcher");
