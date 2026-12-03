@@ -490,6 +490,17 @@ export async function refreshAccountSession(): Promise<Account | null> {
   return null;
 }
 
+export async function loginYggdrasil(
+  serverUrl: string,
+  username: string,
+  password: string,
+): Promise<Account> {
+  if (isTauri()) {
+    return invoke<Account>("login_yggdrasil", { serverUrl, username, password });
+  }
+  throw new Error("El inicio de sesión con AmoraSkins requiere la aplicación de escritorio.");
+}
+
 export async function saveSettings(settings: LauncherSettings): Promise<LauncherSettings> {
   if (isTauri()) return invoke<LauncherSettings>("save_settings", { settings });
   const state = loadBrowserState();

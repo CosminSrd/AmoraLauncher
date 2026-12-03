@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import {
     completeMicrosoftLogin,
+    loginYggdrasil,
     setOfflineAccount,
     startMicrosoftLogin,
   } from "../ipc";
@@ -15,11 +16,22 @@
 
   let { account, onClose, onAccountChanged }: Props = $props();
 
-  let mode = $state<"offline" | "microsoft">(
-    untrack(() => (account.kind === "microsoft" ? "microsoft" : "offline")),
+  let mode = $state<"offline" | "microsoft" | "yggdrasil">(
+    untrack(() =>
+      account.kind === "microsoft"
+        ? "microsoft"
+        : account.kind === "yggdrasil"
+          ? "yggdrasil"
+          : "offline",
+    ),
   );
   let nickInput = $state(untrack(() => account.username));
   let clientIdInput = $state(untrack(() => account.msClientId ?? ""));
+  let yggUrlInput = $state(
+    untrack(() => account.yggdrasilUrl ?? "http://127.0.0.1:8090"),
+  );
+  let yggUserInput = $state(untrack(() => account.username));
+  let yggPassInput = $state("");
   let errorMsg = $state("");
   let saving = $state(false);
   let polling = $state(false);
@@ -32,6 +44,21 @@
     saving = true;
     try {
       const updated = await setOfflineAccount(nickInput);
+      onAccountChanged(updated);
+      onClose();
+    } catch (err) {
+      errorMsg = err instanceof Error ? err.message : String(err);
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function handleLoginYggdrasil(e: SubmitEvent) {
+    e.preventDefault();
+    errorMsg = "";
+    saving = true;
+    try {
+      const updated = await loginYggdrasil(yggUrlInput, yggUserInput, yggPassInput);
       onAccountChanged(updated);
       onClose();
     } catch (err) {
@@ -96,7 +123,7 @@
         />
         <div>
           <h2 id="account-modal-title">Cuenta de Jugador</h2>
-          <p class="subtitle">Alterna entre Nick Offline libre o sesión oficial Microsoft / Xbox Live.</p>
+          <p class="subtitle">Alterna entre Nick Offline, AmoraSkins (Yggdrasil) o Microsoft / Xbox Live.</p>
         </div>
       </div>
       <button id="btn-close-account-modal" type="button" class="close-btn" onclick={onClose} aria-label="Cerrar">
@@ -117,7 +144,21 @@
           errorMsg = "";
         }}
       >
-        Modo Offline (Nick libre)
+        Offline
+      </button>
+      <button
+        id="tab-auth-yggdrasil"
+        type="button"
+        role="tab"
+        aria-selected={mode === "yggdrasil"}
+        class="mode-tab"
+        class:active={mode === "yggdrasil"}
+        onclick={() => {
+          mode = "yggdrasil";
+          errorMsg = "";
+        }}
+      >
+        AmoraSkins
       </button>
       <button
         id="tab-auth-microsoft"
@@ -131,7 +172,7 @@
           errorMsg = "";
         }}
       >
-        Microsoft / Xbox Oficial
+        Microsoft
       </button>
     </div>
 
@@ -160,6 +201,53 @@
           <button type="button" class="btn-secondary" onclick={onClose}>Cancelar</button>
           <button id="btn-save-offline-nick" type="submit" class="btn-primary" disabled={saving}>
             {saving ? "Guardando..." : "Guardar Nick"}
+          </button>
+        </div>
+      </form>
+    {:else if mode === "yggdrasil"}
+      <form class="form-body" onsubmit={handleLoginYggdrasil}>
+        <p class="ms-explainer">
+          Conecta tu cuenta de <strong>AmoraSkins</strong> (o cualquier servidor Yggdrasil). Al pulsar Jugar, AmoraLauncher descarga e inyecta <code>authlib-injector.jar</code> automáticamente para ver tus skins y capas 3D dentro del juego.
+        </p>
+
+        <label class="field-label" for="ygg-url-input">URL del servidor AmoraSkins</label>
+        <input
+          id="ygg-url-input"
+          class="input-field mono"
+          type="text"
+          required
+          placeholder="http://127.0.0.1:8090"
+          bind:value={yggUrlInput}
+        />
+
+        <label class="field-label" for="ygg-user-input">Usuario</label>
+        <input
+          id="ygg-user-input"
+          class="input-field mono"
+          type="text"
+          required
+          placeholder="Tu nombre en AmoraSkins"
+          bind:value={yggUserInput}
+        />
+
+        <label class="field-label" for="ygg-pass-input">Contraseña</label>
+        <input
+          id="ygg-pass-input"
+          class="input-field"
+          type="password"
+          required
+          placeholder="••••••••"
+          bind:value={yggPassInput}
+        />
+
+        {#if errorMsg}
+          <p class="error-banner">{errorMsg}</p>
+        {/if}
+
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" onclick={onClose}>Cancelar</button>
+          <button id="btn-login-yggdrasil" type="submit" class="btn-primary" disabled={saving}>
+            {saving ? "Conectando..." : "Iniciar sesión en AmoraSkins"}
           </button>
         </div>
       </form>

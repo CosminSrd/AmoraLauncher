@@ -54,6 +54,7 @@ pub struct LauncherProfile {
 pub enum AccountKind {
     Offline,
     Microsoft,
+    Yggdrasil,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,6 +71,10 @@ pub struct Account {
     pub expires_at: Option<i64>,
     #[serde(default)]
     pub ms_client_id: Option<String>,
+    #[serde(default)]
+    pub yggdrasil_url: Option<String>,
+    #[serde(default)]
+    pub client_token: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

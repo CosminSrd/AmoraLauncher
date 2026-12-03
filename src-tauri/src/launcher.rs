@@ -1,4 +1,7 @@
-use crate::auth::{create_offline_account, refresh_microsoft_account_if_needed};
+use crate::auth::{
+    create_offline_account, refresh_microsoft_account_if_needed,
+    refresh_yggdrasil_account_if_needed,
+};
 use crate::crash::analyze_minecraft_crash;
 use crate::minecraft::prepare_full_minecraft_launch;
 use crate::models::{
@@ -35,6 +38,8 @@ impl Default for PersistedState {
             refresh_token: None,
             expires_at: None,
             ms_client_id: None,
+            yggdrasil_url: None,
+            client_token: None,
         });
 
         let profiles = vec![
@@ -225,13 +230,23 @@ pub fn build_launch_preview(
         .unwrap_or(required_java);
 
     let instance_dir = data_dir.join("instances").join(&profile.id);
-    let jvm_args = build_optimized_jvm_flags(
+    let mut jvm_args = build_optimized_jvm_flags(
         settings.allocated_ram_mb,
         detected_major,
         &profile.optimization,
         &settings.jvm_preset,
         &settings.custom_jvm_args,
     );
+
+    if account.kind == crate::models::AccountKind::Yggdrasil {
+        if let Some(ref ygg_url) = account.yggdrasil_url {
+            let injector = data_dir.join("libraries").join("authlib-injector.jar");
+            jvm_args.insert(
+                0,
+                format!("-javaagent:{}={}", injector.to_string_lossy(), ygg_url),
+            );
+        }
+    }
 
     let main_class = match profile.loader {
         Modloader::Fabric => "net.fabricmc.loader.impl.launch.knot.KnotClient",
@@ -260,6 +275,7 @@ pub fn build_launch_preview(
         "--userType".to_string(),
         match account.kind {
             crate::models::AccountKind::Microsoft => "msa".to_string(),
+            crate::models::AccountKind::Yggdrasil => "mojang".to_string(),
             crate::models::AccountKind::Offline => "legacy".to_string(),
         },
     ];
@@ -292,7 +308,7 @@ fn emit_progress(app: &AppHandle, stage: impl Into<String>, percent: u8, active:
     let _ = app.emit("amora://progress", event);
 }
 
-/// Runs the real asynchronous download + verification pipeline, refreshes Microsoft token if needed,
+/// Runs the real asynchronous download + verification pipeline, refreshes Microsoft/Yggdrasil token if needed,
 /// launches Minecraft, restores the window on exit, and runs the Spanish Crash Analyzer on non-zero exit.
 pub async fn run_launch_pipeline(
     app: AppHandle,
@@ -302,13 +318,27 @@ pub async fn run_launch_pipeline(
     mut account: Account,
     settings: LauncherSettings,
 ) {
-    // Silent Microsoft token refresh before launching
+    // Silent Microsoft / AmoraSkins token refresh before launching
     if let Ok(Some(refreshed)) = refresh_microsoft_account_if_needed(&http, &account).await {
         emit_log(
             &app,
             "INFO",
             "Auth",
             format!("Token Microsoft renovado automáticamente para {}", refreshed.username),
+        );
+        account = refreshed.clone();
+        if let Some(state) = app.try_state::<AppState>() {
+            if let Ok(mut guard) = state.inner.lock() {
+                guard.active_account = refreshed;
+            }
+            let _ = state.save();
+        }
+    } else if let Ok(Some(refreshed)) = refresh_yggdrasil_account_if_needed(&account).await {
+        emit_log(
+            &app,
+            "INFO",
+            "Auth",
+            format!("Sesión AmoraSkins renovada automáticamente para {}", refreshed.username),
         );
         account = refreshed.clone();
         if let Some(state) = app.try_state::<AppState>() {

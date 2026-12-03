@@ -173,7 +173,11 @@
       <div class="account-meta">
         <span class="account-name">{account.username}</span>
         <span class="account-kind">
-          {account.kind === "microsoft" ? "Microsoft Oficial" : "Modo Offline"}
+          {account.kind === "microsoft"
+            ? "Microsoft Oficial"
+            : account.kind === "yggdrasil"
+              ? "AmoraSkins"
+              : "Modo Offline"}
         </span>
       </div>
       <svg class="chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

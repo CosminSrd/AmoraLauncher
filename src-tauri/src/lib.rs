@@ -133,7 +133,37 @@ async fn refresh_account_session(state: State<'_, AppState>) -> Result<Account, 
         state.save()?;
         return Ok(updated);
     }
+    if let Some(updated) = crate::auth::refresh_yggdrasil_account_if_needed(&current).await? {
+        {
+            let mut guard = state
+                .inner
+                .lock()
+                .map_err(|_| "Error guardando sesión AmoraSkins renovada".to_string())?;
+            guard.active_account = updated.clone();
+        }
+        state.save()?;
+        return Ok(updated);
+    }
     Ok(current)
+}
+
+#[tauri::command]
+async fn login_yggdrasil(
+    server_url: String,
+    username: String,
+    password: String,
+    state: State<'_, AppState>,
+) -> Result<Account, String> {
+    let account = crate::auth::login_yggdrasil_account(&server_url, &username, &password).await?;
+    {
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "Error guardando cuenta AmoraSkins".to_string())?;
+        guard.active_account = account.clone();
+    }
+    state.save()?;
+    Ok(account)
 }
 
 #[tauri::command]
@@ -342,6 +372,7 @@ pub fn run() {
             start_microsoft_login,
             complete_microsoft_login,
             refresh_account_session,
+            login_yggdrasil,
             save_settings,
             upsert_profile,
             select_active_profile,

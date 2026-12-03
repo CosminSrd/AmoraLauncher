@@ -1156,6 +1156,7 @@ where
         "user_type",
         match account.kind {
             AccountKind::Microsoft => "msa".to_string(),
+            AccountKind::Yggdrasil => "mojang".to_string(),
             AccountKind::Offline => "legacy".to_string(),
         },
     );
@@ -1187,6 +1188,17 @@ where
         &settings.jvm_preset,
         &settings.custom_jvm_args,
     );
+
+    if account.kind == AccountKind::Yggdrasil {
+        if let Some(ref ygg_url) = account.yggdrasil_url {
+            stage("Preparando authlib-injector (AmoraSkins)...", 94);
+            let injector_jar = crate::auth::ensure_authlib_injector(client, data_dir).await?;
+            full_args.insert(
+                0,
+                format!("-javaagent:{}={}", injector_jar.to_string_lossy(), ygg_url),
+            );
+        }
+    }
 
     if let Some(ref args_block) = vanilla.arguments {
         full_args.extend(expand_argument_values(&args_block.jvm, &vars));

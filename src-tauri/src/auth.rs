@@ -46,6 +46,8 @@ pub fn create_offline_account(username: &str) -> Result<Account, String> {
         refresh_token: None,
         expires_at: None,
         ms_client_id: None,
+        yggdrasil_url: None,
+        client_token: None,
     })
 }
 
@@ -311,6 +313,8 @@ async fn exchange_msa_to_minecraft(
         refresh_token: msa_refresh_token,
         expires_at: Some(expires_at),
         ms_client_id: Some(client_id),
+        yggdrasil_url: None,
+        client_token: None,
     })
 }
 
@@ -431,6 +435,229 @@ pub async fn refresh_microsoft_account_if_needed(
     Ok(Some(updated))
 }
 
+/// Normalizes a user-provided AmoraSkins / Yggdrasil URL (e.g. `http://127.0.0.1:8090` -> `http://127.0.0.1:8090/api/yggdrasil`).
+pub fn normalize_yggdrasil_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("Introduce la URL de tu servidor AmoraSkins (ej. http://127.0.0.1:8090).".into());
+    }
+    let with_scheme = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else if trimmed.starts_with("localhost") || trimmed.starts_with("127.") || trimmed.starts_with("192.168.") {
+        format!("http://{trimmed}")
+    } else {
+        format!("https://{trimmed}")
+    };
+
+    if with_scheme.ends_with("/api/yggdrasil") {
+        Ok(with_scheme)
+    } else {
+        Ok(format!("{with_scheme}/api/yggdrasil"))
+    }
+}
+
+fn build_yggdrasil_http_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .user_agent("CosminSrd/AmoraLauncher/0.2.4")
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("Error creando cliente HTTP Yggdrasil: {e}"))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct YggdrasilProfile {
+    id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct YggdrasilAuthResp {
+    access_token: String,
+    client_token: String,
+    selected_profile: Option<YggdrasilProfile>,
+    available_profiles: Option<Vec<YggdrasilProfile>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct YggdrasilErrorResp {
+    error_message: Option<String>,
+}
+
+/// Authenticates against an AmoraSkins or Yggdrasil (`authlib-injector`) server.
+pub async fn login_yggdrasil_account(
+    server_url: &str,
+    username: &str,
+    password: &str,
+) -> Result<Account, String> {
+    let api_url = normalize_yggdrasil_url(server_url)?;
+    let uname = username.trim();
+    if uname.is_empty() || password.is_empty() {
+        return Err("Introduce tu usuario y contraseña de AmoraSkins.".into());
+    }
+
+    let client = build_yggdrasil_http_client()?;
+    let resp = client
+        .post(format!("{api_url}/authserver/authenticate"))
+        .json(&json!({
+            "agent": { "name": "Minecraft", "version": 1 },
+            "username": uname,
+            "password": password,
+            "requestUser": true
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("No se pudo conectar con AmoraSkins ({api_url}): {e}"))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let err_msg = resp
+            .json::<YggdrasilErrorResp>()
+            .await
+            .ok()
+            .and_then(|e| e.error_message)
+            .unwrap_or_else(|| format!("Error HTTP {status}"));
+        return Err(format!("AmoraSkins rechazó el acceso: {err_msg}"));
+    }
+
+    let parsed: YggdrasilAuthResp = resp
+        .json()
+        .await
+        .map_err(|e| format!("Respuesta inválida del servidor AmoraSkins: {e}"))?;
+
+    let profile = parsed
+        .selected_profile
+        .or_else(|| parsed.available_profiles.and_then(|mut v| v.pop()))
+        .ok_or_else(|| "La cuenta no tiene ningún perfil de jugador seleccionado.".to_string())?;
+
+    let uuid = format_hyphenated_uuid(&profile.id);
+    Ok(Account {
+        id: format!("yggdrasil-{}", uuid),
+        username: profile.name,
+        uuid,
+        kind: AccountKind::Yggdrasil,
+        access_token: Some(parsed.access_token),
+        refresh_token: None,
+        expires_at: None,
+        ms_client_id: None,
+        yggdrasil_url: Some(api_url),
+        client_token: Some(parsed.client_token),
+    })
+}
+
+/// Validates and silently refreshes an AmoraSkins / Yggdrasil access token before launching.
+pub async fn refresh_yggdrasil_account_if_needed(account: &Account) -> Result<Option<Account>, String> {
+    if account.kind != AccountKind::Yggdrasil {
+        return Ok(None);
+    }
+    let (Some(api_url), Some(access_token)) = (&account.yggdrasil_url, &account.access_token) else {
+        return Ok(None);
+    };
+
+    let client = build_yggdrasil_http_client()?;
+    let val_resp = client
+        .post(format!("{api_url}/authserver/validate"))
+        .json(&json!({
+            "accessToken": access_token,
+            "clientToken": account.client_token
+        }))
+        .send()
+        .await;
+
+    if let Ok(r) = val_resp {
+        if r.status().as_u16() == 204 {
+            return Ok(None);
+        }
+    }
+
+    let ref_resp = client
+        .post(format!("{api_url}/authserver/refresh"))
+        .json(&json!({
+            "accessToken": access_token,
+            "clientToken": account.client_token
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Error renovando sesión AmoraSkins: {e}"))?;
+
+    if !ref_resp.status().is_success() {
+        return Ok(None);
+    }
+
+    let refreshed: YggdrasilAuthResp = ref_resp
+        .json()
+        .await
+        .map_err(|e| format!("Respuesta de renovación AmoraSkins inválida: {e}"))?;
+
+    let mut updated = account.clone();
+    updated.access_token = Some(refreshed.access_token);
+    updated.client_token = Some(refreshed.client_token);
+    if let Some(p) = refreshed.selected_profile {
+        updated.username = p.name;
+        updated.uuid = format_hyphenated_uuid(&p.id);
+    }
+    Ok(Some(updated))
+}
+
+#[derive(Deserialize)]
+struct AuthlibArtifactMeta {
+    download_url: String,
+    checksums: Option<AuthlibChecksums>,
+}
+
+#[derive(Deserialize)]
+struct AuthlibChecksums {
+    sha256: Option<String>,
+}
+
+/// Downloads and caches `authlib-injector.jar` (verified by SHA-256) so AmoraSkins works in 1 click.
+pub async fn ensure_authlib_injector(
+    http: &reqwest::Client,
+    data_dir: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    let dest = data_dir.join("libraries").join("authlib-injector.jar");
+    if dest.exists() && std::fs::metadata(&dest).map(|m| m.len() > 100_000).unwrap_or(false) {
+        return Ok(dest);
+    }
+
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+
+    let meta: AuthlibArtifactMeta = http
+        .get("https://authlib-injector.yushi.moe/artifact/latest.json")
+        .send()
+        .await
+        .map_err(|e| format!("No se pudo consultar authlib-injector: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Metadatos de authlib-injector inválidos: {e}"))?;
+
+    let bytes = http
+        .get(&meta.download_url)
+        .send()
+        .await
+        .map_err(|e| format!("Error descargando authlib-injector.jar: {e}"))?
+        .bytes()
+        .await
+        .map_err(|e| format!("Error leyendo authlib-injector.jar: {e}"))?;
+
+    if let Some(expected_sha) = meta.checksums.and_then(|c| c.sha256) {
+        use sha2::Digest as Sha2Digest;
+        let actual = format!("{:x}", sha2::Sha256::digest(&bytes));
+        if !actual.eq_ignore_ascii_case(&expected_sha) {
+            return Err("SHA-256 de authlib-injector.jar no coincide.".into());
+        }
+    }
+
+    std::fs::write(&dest, &bytes)
+        .map_err(|e| format!("No se pudo guardar authlib-injector.jar: {e}"))?;
+    Ok(dest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,6 +680,22 @@ mod tests {
         assert_eq!(
             format_hyphenated_uuid("069a79f444e94726a5befca90e38aaf5"),
             "069a79f4-44e9-4726-a5be-fca90e38aaf5"
+        );
+    }
+
+    #[test]
+    fn normalizes_amoraskins_yggdrasil_urls() {
+        assert_eq!(
+            normalize_yggdrasil_url("http://127.0.0.1:8090/").unwrap(),
+            "http://127.0.0.1:8090/api/yggdrasil"
+        );
+        assert_eq!(
+            normalize_yggdrasil_url("https://skins.amora.gg/api/yggdrasil/").unwrap(),
+            "https://skins.amora.gg/api/yggdrasil"
+        );
+        assert_eq!(
+            normalize_yggdrasil_url("localhost:8090").unwrap(),
+            "http://localhost:8090/api/yggdrasil"
         );
     }
 }

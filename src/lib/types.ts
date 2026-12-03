@@ -24,11 +24,13 @@ export interface Account {
   id: string;
   username: string;
   uuid: string;
-  kind: "offline" | "microsoft";
+  kind: "offline" | "microsoft" | "yggdrasil";
   accessToken: string | null;
   refreshToken?: string | null;
   expiresAt?: number | null;
   msClientId?: string | null;
+  yggdrasilUrl?: string | null;
+  clientToken?: string | null;
 }
 
 export interface DeviceCodePrompt {
