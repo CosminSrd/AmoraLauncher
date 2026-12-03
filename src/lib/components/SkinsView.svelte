@@ -17,6 +17,9 @@
 
   let { account }: Props = $props();
 
+  type SkinTab = "skin" | "capes" | "webs";
+  let activeTab = $state<SkinTab>("skin");
+
   let localSkin = $state<LocalSkinSummary>({
     hasSkin: false,
     hasCape: false,
@@ -62,10 +65,30 @@
   ];
 
   const EXTERNAL_SITES = [
-    { name: "NameMC", desc: "Top skins y capas de jugadores reales", url: "https://es.namemc.com/minecraft-skins" },
-    { name: "The Skindex", desc: "Millones de skins comunitarias", url: "https://www.minecraftskins.com/" },
-    { name: "NovaSkin", desc: "Editor 3D y buscador de skins", url: "https://minecraft.novaskin.me/" },
-    { name: "MinecraftCapes", desc: "Galería de capas 64×32", url: "https://minecraftcapes.net/gallery" },
+    {
+      name: "NameMC",
+      badge: "Enlace directo",
+      desc: "Copia cualquier URL de /skin/... o /cape/... y pégala directamente en AmoraLauncher.",
+      url: "https://es.namemc.com/minecraft-skins",
+    },
+    {
+      name: "The Skindex",
+      badge: "Catálogo enorme",
+      desc: "Millones de skins creadas por la comunidad listas para descargar en PNG.",
+      url: "https://www.minecraftskins.com/",
+    },
+    {
+      name: "NovaSkin",
+      badge: "Editor 3D",
+      desc: "Edita tu propia skin pixel a pixel en 3D y súbela aquí en 1 clic.",
+      url: "https://minecraft.novaskin.me/",
+    },
+    {
+      name: "MinecraftCapes",
+      badge: "Capas 64×32",
+      desc: "Galería de capas comunitarias compatibles con el formato estándar de Minecraft.",
+      url: "https://minecraftcapes.net/gallery",
+    },
   ];
 
   onMount(async () => {
@@ -115,10 +138,10 @@
     try {
       if (clean.startsWith("https://")) {
         localSkin = await importSkinByUrl(clean);
-        showToast("Skin importada desde enlace y equipada. ¡Lista para jugar!");
+        showToast("Skin importada desde enlace y equipada.");
       } else {
         localSkin = await importSkinByUsername(clean);
-        showToast(`Skin de '${clean}' descargada y equipada. ¡Lista para jugar!`);
+        showToast(`Skin de '${clean}' equipada. ¡Lista para jugar!`);
       }
     } catch (e) {
       errorMsg = e instanceof Error ? e.message : String(e);
@@ -130,7 +153,9 @@
   function handleSearchSubmit(e: SubmitEvent) {
     e.preventDefault();
     const clean = searchNick.trim();
-    if (clean.length >= 3) {
+    if (clean.startsWith("https://")) {
+      void handleEquipPlayerSkin(clean);
+    } else if (clean.length >= 3) {
       previewNick = clean;
     }
   }
@@ -142,18 +167,15 @@
     const ctx = canvas.getContext("2d");
     if (!ctx) return "";
 
-    // Base fill for cape front (x:1..11, y:1..17) and back (x:12..22, y:1..17) + edges
     ctx.fillStyle = cape.bg;
     ctx.fillRect(0, 0, 22, 17);
 
-    // Border on front face (1,1) size 10x16
     ctx.fillStyle = cape.border;
     ctx.fillRect(1, 1, 10, 1);
     ctx.fillRect(1, 16, 10, 1);
     ctx.fillRect(1, 1, 1, 16);
     ctx.fillRect(10, 1, 1, 16);
 
-    // Emblem on front face
     ctx.fillStyle = cape.accent;
     if (cape.pattern === "diamond") {
       ctx.fillRect(5, 5, 2, 1);
@@ -212,7 +234,7 @@
     try {
       localSkin = await importCapeByUrl(capeUrlInput.trim());
       capeUrlInput = "";
-      showToast("Capa importada desde textures.minecraft.net.");
+      showToast("Capa importada y equipada correctamente.");
     } catch (err) {
       errorMsg = err instanceof Error ? err.message : String(err);
     } finally {
@@ -231,49 +253,43 @@
   }
 </script>
 
-<section class="skins-view">
-  <header class="view-head">
-    <div>
-      <h1>Skins y Capas</h1>
-      <p class="sub">
-        Busca skins por nombre de jugador, equipa capas en 1 clic o sube tu propio PNG. Se aplican automáticamente al pulsar Jugar.
-      </p>
-    </div>
-    <span class="badge badge-emerald">Activo para {account.username}</span>
-  </header>
+<section class="skins-screen">
+  <!-- Compact Visual Profile Header -->
+  <header class="profile-hero surface-card">
+    <div class="hero-visuals">
+      <div class="slot-box">
+        {#if localSkin.skinDataUrl}
+          <img src={localSkin.skinDataUrl} alt="Tu skin activa" class="tex-img pixelated" />
+        {:else}
+          <img
+            src={`https://mc-heads.net/body/${encodeURIComponent(account.username)}/96`}
+            alt="Skin por defecto"
+            class="body-img"
+          />
+        {/if}
+        <span class="slot-caption">{localSkin.hasSkin ? "Skin activa" : "Por defecto"}</span>
+      </div>
 
-  {#if toast}
-    <div class="toast ok">{toast}</div>
-  {/if}
-  {#if errorMsg}
-    <div class="toast err">{errorMsg}</div>
-  {/if}
-
-  <!-- Current Skin & Cape -->
-  <div class="surface-card active-panel">
-    <div class="active-preview">
-      {#if localSkin.skinDataUrl}
-        <img src={localSkin.skinDataUrl} alt="Tu skin local" class="tex-preview pixelated" />
-      {:else}
-        <img
-          src={`https://mc-heads.net/body/${encodeURIComponent(account.username)}/110`}
-          alt="Skin por defecto"
-          class="body-preview"
-        />
-      {/if}
-      {#if localSkin.capeDataUrl}
-        <img src={localSkin.capeDataUrl} alt="Tu capa local" class="tex-preview pixelated" />
-      {/if}
+      <div class="slot-box">
+        {#if localSkin.capeDataUrl}
+          <img src={localSkin.capeDataUrl} alt="Tu capa activa" class="tex-img pixelated" />
+        {:else}
+          <div class="empty-cape">Sin capa</div>
+        {/if}
+        <span class="slot-caption">{localSkin.hasCape ? "Capa activa" : "Opcional"}</span>
+      </div>
     </div>
 
-    <div class="active-controls">
-      <h2>Tu equipamiento actual</h2>
+    <div class="hero-info">
+      <div class="hero-title-row">
+        <h1>Skins y Capas</h1>
+        <span class="badge badge-emerald mono">{account.username}</span>
+      </div>
       <p class="sub">
-        Skin: <strong>{localSkin.hasSkin ? "Personalizada" : "Por defecto"}</strong> ({localSkin.skinModel === "slim" ? "Alex" : "Steve"}) ·
-        Capa: <strong>{localSkin.hasCape ? "Activa" : "Ninguna"}</strong>
+        Todo lo que equipes aquí se aplica automáticamente dentro de Minecraft al pulsar <strong>Jugar</strong>.
       </p>
 
-      <div class="btn-row">
+      <div class="hero-controls">
         <label class="btn-primary upload-btn">
           Subir Skin PNG
           <input
@@ -283,6 +299,7 @@
             onchange={(e) => handleUpload("skin", (e.currentTarget as HTMLInputElement).files)}
           />
         </label>
+
         <label class="btn-secondary upload-btn">
           Subir Capa PNG
           <input
@@ -292,254 +309,321 @@
             onchange={(e) => handleUpload("cape", (e.currentTarget as HTMLInputElement).files)}
           />
         </label>
-        <button
-          type="button"
-          class="btn-secondary"
-          class:active-opt={localSkin.skinModel === "classic"}
-          onclick={() => handleModel("classic")}
-        >
-          Steve
-        </button>
-        <button
-          type="button"
-          class="btn-secondary"
-          class:active-opt={localSkin.skinModel === "slim"}
-          onclick={() => handleModel("slim")}
-        >
-          Alex
-        </button>
+
+        <div class="model-toggle" role="group" aria-label="Modelo de brazos">
+          <button
+            type="button"
+            class="model-btn"
+            class:active={localSkin.skinModel === "classic"}
+            onclick={() => handleModel("classic")}
+          >
+            Steve
+          </button>
+          <button
+            type="button"
+            class="model-btn"
+            class:active={localSkin.skinModel === "slim"}
+            onclick={() => handleModel("slim")}
+          >
+            Alex
+          </button>
+        </div>
+
         {#if localSkin.hasSkin}
-          <button type="button" class="btn-secondary" onclick={() => handleClear("skin")}>
+          <button type="button" class="btn-ghost-danger" onclick={() => handleClear("skin")}>
             Quitar Skin
           </button>
         {/if}
         {#if localSkin.hasCape}
-          <button type="button" class="btn-secondary" onclick={() => handleClear("cape")}>
+          <button type="button" class="btn-ghost-danger" onclick={() => handleClear("cape")}>
             Quitar Capa
           </button>
         {/if}
       </div>
     </div>
+  </header>
+
+  {#if toast}
+    <div class="toast ok">{toast}</div>
+  {/if}
+  {#if errorMsg}
+    <div class="toast err">{errorMsg}</div>
+  {/if}
+
+  <!-- Clean 3-tab Navigation -->
+  <div class="tab-bar" role="tablist">
+    <button
+      type="button"
+      class="tab-pill"
+      class:active={activeTab === "skin"}
+      onclick={() => (activeTab = "skin")}
+    >
+      Mi Skin
+    </button>
+    <button
+      type="button"
+      class="tab-pill"
+      class:active={activeTab === "capes"}
+      onclick={() => (activeTab = "capes")}
+    >
+      Capas
+    </button>
+    <button
+      type="button"
+      class="tab-pill"
+      class:active={activeTab === "webs"}
+      onclick={() => (activeTab = "webs")}
+    >
+      Buscar / Webs
+    </button>
   </div>
 
-  <!-- Search Minecraft player skin -->
-  <div class="surface-card section-card">
-    <h2>Buscar Skin por nombre de jugador o enlace de NameMC</h2>
-    <form class="search-row" onsubmit={handleSearchSubmit}>
-      <input
-        class="input-field mono"
-        placeholder="Nick (ej. Dream, ElRichMC) o enlace https://es.namemc.com/skin/..."
-        bind:value={searchNick}
-      />
-      <button type="submit" class="btn-secondary">Previsualizar</button>
-      <button
-        type="button"
-        class="btn-primary"
-        disabled={busy || searchNick.trim().length < 3}
-        onclick={() => handleEquipPlayerSkin(searchNick)}
-      >
-        {busy ? "Descargando..." : "Equipar Skin"}
-      </button>
-    </form>
-
-    {#if previewNick}
-      <div class="preview-strip">
-        <img
-          src={`https://mc-heads.net/body/${encodeURIComponent(previewNick)}/130`}
-          alt={`Skin de ${previewNick}`}
-          class="body-preview"
-        />
-        <div>
-          <strong class="mono">{previewNick}</strong>
-          <p class="sub">Vista previa oficial de Minecraft Java. Pulsa el botón para descargarla y usarla al instante.</p>
+  <div class="tab-content">
+    {#if activeTab === "skin"}
+      <div class="surface-card block-card">
+        <div class="block-head">
+          <h2>Importar Skin por Nick o Enlace de NameMC</h2>
+          <span class="hint">Detecta Steve / Alex automáticamente</span>
+        </div>
+        <form class="search-row" onsubmit={handleSearchSubmit}>
+          <input
+            class="input-field mono"
+            placeholder="Nick (ej. Dream, ElRichMC) o enlace https://es.namemc.com/skin/..."
+            bind:value={searchNick}
+          />
+          <button type="submit" class="btn-secondary">Previsualizar</button>
           <button
             type="button"
             class="btn-primary"
-            disabled={busy}
-            onclick={() => handleEquipPlayerSkin(previewNick)}
+            disabled={busy || searchNick.trim().length < 3}
+            onclick={() => handleEquipPlayerSkin(searchNick)}
           >
-            Equipar skin de {previewNick}
+            {busy ? "Descargando..." : "Equipar Skin"}
           </button>
+        </form>
+
+        {#if previewNick}
+          <div class="preview-strip">
+            <img
+              src={`https://mc-heads.net/body/${encodeURIComponent(previewNick)}/118`}
+              alt={`Skin de ${previewNick}`}
+              class="preview-body"
+            />
+            <div class="preview-meta">
+              <strong class="mono">{previewNick}</strong>
+              <p class="sub">Vista previa oficial de Minecraft Java lista para descargar.</p>
+              <button
+                type="button"
+                class="btn-primary"
+                disabled={busy}
+                onclick={() => handleEquipPlayerSkin(previewNick)}
+              >
+                Equipar esta skin
+              </button>
+            </div>
+          </div>
+        {/if}
+      </div>
+
+      <div class="surface-card block-card">
+        <div class="block-head">
+          <h2>Skins populares en 1 clic</h2>
+          <span class="hint">Descarga directa en PNG 64×64</span>
+        </div>
+        <div class="skins-grid">
+          {#each FEATURED_SKINS as item (item.nick)}
+            <div class="skin-tile">
+              <img
+                src={`https://mc-heads.net/body/${encodeURIComponent(item.nick)}/84`}
+                alt={item.nick}
+                loading="lazy"
+              />
+              <strong class="mono">{item.nick}</strong>
+              <span class="tile-tag">{item.tag}</span>
+              <button
+                type="button"
+                class="btn-secondary equip-btn"
+                disabled={busy}
+                onclick={() => handleEquipPlayerSkin(item.nick)}
+              >
+                Equipar
+              </button>
+            </div>
+          {/each}
+        </div>
+      </div>
+    {:else if activeTab === "capes"}
+      <div class="surface-card block-card">
+        <div class="block-head">
+          <h2>Importar Capa desde NameMC o URL PNG</h2>
+          <span class="hint">Acepta enlaces https://es.namemc.com/cape/...</span>
+        </div>
+        <form class="search-row" onsubmit={handleImportCapeUrl}>
+          <input
+            class="input-field mono"
+            placeholder="Ej: https://es.namemc.com/cape/e22327fef7324090"
+            bind:value={capeUrlInput}
+          />
+          <button type="submit" class="btn-primary" disabled={busy || !capeUrlInput.trim()}>
+            {busy ? "Importando..." : "Importar Capa"}
+          </button>
+        </form>
+      </div>
+
+      <div class="surface-card block-card">
+        <div class="block-head">
+          <h2>Colección de Capas Amora</h2>
+          <span class="hint">Instantáneas y sin descargas externas</span>
+        </div>
+        <div class="capes-grid">
+          {#each PRESET_CAPES as cape (cape.id)}
+            <div class="cape-tile">
+              <div
+                class="cape-swatch"
+                style="background: {cape.bg}; border-color: {cape.border}; color: {cape.accent};"
+              >
+                <span>★</span>
+              </div>
+              <strong>{cape.name}</strong>
+              <button
+                type="button"
+                class="btn-secondary equip-btn"
+                disabled={busy}
+                onclick={() => handleEquipPresetCape(cape)}
+              >
+                Equipar Capa
+              </button>
+            </div>
+          {/each}
+        </div>
+      </div>
+    {:else}
+      <div class="surface-card block-card">
+        <div class="block-head">
+          <h2>Buscadores y Editores recomendados</h2>
+          <span class="hint">1. Busca tu skin o capa → 2. Copia el enlace de NameMC o sube el PNG arriba</span>
+        </div>
+        <div class="links-grid">
+          {#each EXTERNAL_SITES as site (site.name)}
+            <a class="site-card" href={site.url} target="_blank" rel="noreferrer">
+              <div class="site-top">
+                <strong>{site.name} ↗</strong>
+                <span class="badge badge-emerald">{site.badge}</span>
+              </div>
+              <p>{site.desc}</p>
+            </a>
+          {/each}
         </div>
       </div>
     {/if}
   </div>
-
-  <!-- Quick curated skins -->
-  <div class="surface-card section-card">
-    <h2>Skins populares en 1 clic</h2>
-    <div class="skins-grid">
-      {#each FEATURED_SKINS as item (item.nick)}
-        <div class="skin-tile">
-          <img
-            src={`https://mc-heads.net/body/${encodeURIComponent(item.nick)}/90`}
-            alt={item.nick}
-            loading="lazy"
-          />
-          <strong class="mono">{item.nick}</strong>
-          <span class="tag">{item.tag}</span>
-          <button
-            type="button"
-            class="btn-secondary equip-btn"
-            disabled={busy}
-            onclick={() => handleEquipPlayerSkin(item.nick)}
-          >
-            Equipar
-          </button>
-        </div>
-      {/each}
-    </div>
-  </div>
-
-  <!-- Capes catalog -->
-  <div class="surface-card section-card">
-    <h2>Capas listas en 1 clic</h2>
-    <div class="capes-grid">
-      {#each PRESET_CAPES as cape (cape.id)}
-        <div class="cape-tile">
-          <div
-            class="cape-swatch"
-            style="background: {cape.bg}; border-color: {cape.border}; color: {cape.accent};"
-          >
-            <span>★</span>
-          </div>
-          <strong>{cape.name}</strong>
-          <button
-            type="button"
-            class="btn-secondary equip-btn"
-            disabled={busy}
-            onclick={() => handleEquipPresetCape(cape)}
-          >
-            Equipar Capa
-          </button>
-        </div>
-      {/each}
-    </div>
-
-    <form class="search-row cape-url-form" onsubmit={handleImportCapeUrl}>
-      <input
-        class="input-field mono"
-        placeholder="Pega enlace de NameMC (https://es.namemc.com/cape/...) o cualquier URL PNG directa"
-        bind:value={capeUrlInput}
-      />
-      <button type="submit" class="btn-secondary" disabled={busy || !capeUrlInput.trim()}>
-        Importar Capa
-      </button>
-    </form>
-  </div>
-
-  <!-- External skin websites directory -->
-  <div class="surface-card section-card">
-    <h2>Páginas recomendadas para buscar o crear más Skins y Capas</h2>
-    <p class="sub">Descarga el archivo <code>.png</code> desde cualquiera de estas webs y súbelo arriba en 1 clic.</p>
-    <div class="links-grid">
-      {#each EXTERNAL_SITES as site (site.name)}
-        <a class="site-card" href={site.url} target="_blank" rel="noreferrer">
-          <strong>{site.name} ↗</strong>
-          <span>{site.desc}</span>
-        </a>
-      {/each}
-    </div>
-  </div>
 </section>
 
 <style>
-  .skins-view {
+  .skins-screen {
     height: 100%;
-    overflow-y: auto;
-    padding: 24px 28px 36px;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 14px;
+    padding: 24px 28px;
+    overflow: hidden;
   }
 
-  .view-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-
-  h1 {
-    font-size: 1.4rem;
-    font-weight: 800;
-  }
-
-  h2 {
-    font-size: 1rem;
-    font-weight: 700;
-  }
-
-  .sub {
-    font-size: 0.84rem;
-    color: var(--text-secondary);
-    margin-top: 2px;
-  }
-
-  .toast {
-    padding: 10px 14px;
-    border-radius: var(--radius-sm);
-    font-size: 0.84rem;
-    font-weight: 600;
-  }
-
-  .toast.ok {
-    background: var(--accent-emerald-soft);
-    color: hsl(152, 65%, 66%);
-  }
-
-  .toast.err {
-    background: rgba(239, 68, 68, 0.16);
-    color: #fca5a5;
-  }
-
-  .active-panel {
-    padding: 18px;
+  .profile-hero {
+    padding: 16px 20px;
     display: flex;
     align-items: center;
     gap: 20px;
+    flex-shrink: 0;
     flex-wrap: wrap;
   }
 
-  .active-preview {
+  .hero-visuals {
     display: flex;
-    align-items: center;
     gap: 10px;
   }
 
-  .tex-preview {
-    width: 84px;
-    height: 84px;
-    object-fit: contain;
+  .slot-box {
+    width: 86px;
+    padding: 8px 6px 6px;
     background: var(--bg-canvas);
     border: 1px solid var(--border-subtle);
     border-radius: 10px;
-    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .tex-img {
+    width: 66px;
+    height: 66px;
+    object-fit: contain;
+  }
+
+  .body-img {
+    height: 66px;
+    width: auto;
+    object-fit: contain;
   }
 
   .pixelated {
     image-rendering: pixelated;
   }
 
-  .body-preview {
-    height: 112px;
-    width: auto;
-    object-fit: contain;
+  .empty-cape {
+    width: 66px;
+    height: 66px;
+    border-radius: 6px;
+    border: 1px dashed var(--border-subtle);
+    display: grid;
+    place-items: center;
+    font-size: 0.7rem;
+    color: var(--text-muted);
   }
 
-  .active-controls {
+  .slot-caption {
+    font-size: 0.68rem;
+    color: var(--text-muted);
+  }
+
+  .hero-info {
     flex: 1;
-    min-width: 240px;
+    min-width: 260px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
   }
 
-  .btn-row {
+  .hero-title-row {
     display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  h1 {
+    font-size: 1.32rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+
+  h2 {
+    font-size: 0.96rem;
+    font-weight: 700;
+  }
+
+  .sub {
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+  }
+
+  .hero-controls {
+    display: flex;
+    align-items: center;
     gap: 8px;
     flex-wrap: wrap;
+    margin-top: 2px;
   }
 
   .upload-btn {
@@ -548,16 +632,114 @@
     align-items: center;
   }
 
-  .active-opt {
-    border-color: var(--accent-emerald);
-    color: var(--accent-emerald);
+  .model-toggle {
+    display: inline-flex;
+    padding: 3px;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    gap: 3px;
   }
 
-  .section-card {
-    padding: 18px;
+  .model-btn {
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 5px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+
+  .model-btn.active {
+    background: var(--accent-emerald-soft);
+    color: hsl(152, 70%, 64%);
+  }
+
+  .btn-ghost-danger {
+    height: 34px;
+    padding: 0 11px;
+    border-radius: var(--radius-sm);
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #fca5a5;
+    background: rgba(239, 68, 68, 0.1);
+    border: 1px solid rgba(239, 68, 68, 0.25);
+  }
+
+  .toast {
+    padding: 9px 14px;
+    border-radius: var(--radius-sm);
+    font-size: 0.82rem;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+
+  .toast.ok {
+    background: var(--accent-emerald-soft);
+    color: hsl(152, 68%, 65%);
+  }
+
+  .toast.err {
+    background: rgba(239, 68, 68, 0.16);
+    color: #fca5a5;
+  }
+
+  .tab-bar {
+    display: flex;
+    gap: 8px;
+    border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 10px;
+    flex-shrink: 0;
+  }
+
+  .tab-pill {
+    padding: 7px 15px;
+    border-radius: 8px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    border: 1px solid transparent;
+    transition: all 140ms ease;
+  }
+
+  .tab-pill:hover {
+    color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.03);
+  }
+
+  .tab-pill.active {
+    background: var(--accent-emerald-soft);
+    color: hsl(152, 70%, 64%);
+    border-color: hsla(152, 68%, 45%, 0.3);
+  }
+
+  .tab-content {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding-right: 4px;
+  }
+
+  .block-card {
+    padding: 16px 18px;
     display: flex;
     flex-direction: column;
     gap: 12px;
+  }
+
+  .block-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .hint {
+    font-size: 0.76rem;
+    color: var(--text-muted);
   }
 
   .search-row {
@@ -575,22 +757,27 @@
     display: flex;
     align-items: center;
     gap: 16px;
-    padding: 12px;
+    padding: 12px 14px;
     background: var(--bg-canvas);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm);
   }
 
-  .preview-strip > div {
+  .preview-body {
+    height: 106px;
+    width: auto;
+  }
+
+  .preview-meta {
     display: flex;
     flex-direction: column;
-    gap: 8px;
     align-items: flex-start;
+    gap: 8px;
   }
 
   .skins-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
     gap: 10px;
   }
 
@@ -598,17 +785,23 @@
   .cape-tile {
     background: var(--bg-canvas);
     border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-sm);
+    border-radius: 10px;
     padding: 12px 10px;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 6px;
     text-align: center;
+    transition: border-color 140ms ease;
+  }
+
+  .skin-tile:hover,
+  .cape-tile:hover {
+    border-color: hsla(152, 68%, 45%, 0.4);
   }
 
   .skin-tile img {
-    height: 84px;
+    height: 82px;
     width: auto;
     object-fit: contain;
   }
@@ -618,20 +811,21 @@
     font-size: 0.8rem;
   }
 
-  .tag {
+  .tile-tag {
     font-size: 0.7rem;
     color: var(--text-muted);
   }
 
   .equip-btn {
     width: 100%;
+    height: 30px;
     font-size: 0.76rem;
-    padding: 5px 8px;
+    padding: 0 8px;
   }
 
   .capes-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
     gap: 10px;
   }
 
@@ -646,40 +840,45 @@
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
   }
 
-  .cape-url-form {
-    margin-top: 4px;
-  }
-
   .links-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 12px;
   }
 
   .site-card {
     background: var(--bg-canvas);
     border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-sm);
-    padding: 12px 14px;
+    border-radius: 10px;
+    padding: 14px 16px;
     text-decoration: none;
     color: var(--text-primary);
     display: flex;
     flex-direction: column;
-    gap: 3px;
-    transition: border-color 140ms ease;
+    gap: 6px;
+    transition: border-color 140ms ease, transform 120ms ease;
   }
 
   .site-card:hover {
     border-color: var(--accent-emerald);
+    transform: translateY(-1px);
   }
 
-  .site-card strong {
-    font-size: 0.88rem;
-    color: var(--accent-emerald);
+  .site-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
   }
 
-  .site-card span {
-    font-size: 0.77rem;
+  .site-top strong {
+    font-size: 0.92rem;
+    color: hsl(152, 70%, 64%);
+  }
+
+  .site-card p {
+    font-size: 0.8rem;
     color: var(--text-secondary);
+    line-height: 1.45;
   }
 </style>
