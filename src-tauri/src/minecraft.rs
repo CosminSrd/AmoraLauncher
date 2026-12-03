@@ -1198,6 +1198,22 @@ where
                 format!("-javaagent:{}={}", injector_jar.to_string_lossy(), ygg_url),
             );
         }
+    } else if account.kind == AccountKind::Offline
+        && crate::local_skins::has_custom_local_textures(data_dir)
+    {
+        stage("Activando tu Skin/Capa local (AmoraSkins integrado)...", 94);
+        let local_url = crate::local_skins::ensure_local_yggdrasil_url(
+            data_dir,
+            &account.username,
+            &account.uuid,
+        )
+        .await?;
+        let injector_jar = crate::auth::ensure_authlib_injector(client, data_dir).await?;
+        full_args.insert(0, "-Dauthlibinjector.noShowServerName".to_string());
+        full_args.insert(
+            0,
+            format!("-javaagent:{}={}", injector_jar.to_string_lossy(), local_url),
+        );
     }
 
     if let Some(ref args_block) = vanilla.arguments {

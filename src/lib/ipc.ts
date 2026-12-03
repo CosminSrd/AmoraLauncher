@@ -10,6 +10,7 @@ import type {
   LauncherSettings,
   LaunchPreview,
   LaunchProgressEvent,
+  LocalSkinSummary,
   LogEvent,
   McVersionEntry,
   Modloader,
@@ -499,6 +500,66 @@ export async function loginYggdrasil(
     return invoke<Account>("login_yggdrasil", { serverUrl, username, password });
   }
   throw new Error("El inicio de sesión con AmoraSkins requiere la aplicación de escritorio.");
+}
+
+export async function getLocalSkin(): Promise<LocalSkinSummary> {
+  if (isTauri()) {
+    return invoke<LocalSkinSummary>("get_local_skin");
+  }
+  return {
+    hasSkin: false,
+    hasCape: false,
+    skinModel: "classic",
+    skinDataUrl: null,
+    capeDataUrl: null,
+  };
+}
+
+export async function saveLocalSkin(
+  kind: "skin" | "cape",
+  pngBase64: string,
+  model?: "classic" | "slim",
+): Promise<LocalSkinSummary> {
+  if (isTauri()) {
+    return invoke<LocalSkinSummary>("save_local_skin", {
+      kind,
+      pngBase64,
+      model: model ?? null,
+    });
+  }
+  return {
+    hasSkin: kind === "skin",
+    hasCape: kind === "cape",
+    skinModel: model ?? "classic",
+    skinDataUrl: kind === "skin" ? pngBase64 : null,
+    capeDataUrl: kind === "cape" ? pngBase64 : null,
+  };
+}
+
+export async function setLocalSkinModel(model: "classic" | "slim"): Promise<LocalSkinSummary> {
+  if (isTauri()) {
+    return invoke<LocalSkinSummary>("set_local_skin_model", { model });
+  }
+  return {
+    hasSkin: false,
+    hasCape: false,
+    skinModel: model,
+    skinDataUrl: null,
+    capeDataUrl: null,
+  };
+}
+
+export async function clearLocalSkin(kind: "skin" | "cape"): Promise<LocalSkinSummary> {
+  if (isTauri()) {
+    return invoke<LocalSkinSummary>("clear_local_skin", { kind });
+  }
+  return {
+    hasSkin: false,
+    hasCape: false,
+    skinModel: "classic",
+    skinDataUrl: null,
+    capeDataUrl: null,
+  };
 }
 
 export async function saveSettings(settings: LauncherSettings): Promise<LauncherSettings> {

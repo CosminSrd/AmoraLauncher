@@ -33,6 +33,14 @@ export interface Account {
   clientToken?: string | null;
 }
 
+export interface LocalSkinSummary {
+  hasSkin: boolean;
+  hasCape: boolean;
+  skinModel: "classic" | "slim";
+  skinDataUrl: string | null;
+  capeDataUrl: string | null;
+}
+
 export interface DeviceCodePrompt {
   userCode: string;
   deviceCode: string;

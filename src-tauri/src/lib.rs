@@ -3,6 +3,7 @@ pub mod crash;
 pub mod discord;
 pub mod downloader;
 pub mod launcher;
+pub mod local_skins;
 pub mod media;
 pub mod minecraft;
 pub mod models;
@@ -355,6 +356,37 @@ fn open_instance_subfolder(
     open_instance_folder(&state.data_dir, &profile_id, subfolder.as_deref())
 }
 
+#[tauri::command]
+fn get_local_skin(state: State<'_, AppState>) -> local_skins::LocalSkinSummary {
+    local_skins::get_local_skin_summary(&state.data_dir)
+}
+
+#[tauri::command]
+fn save_local_skin(
+    kind: String,
+    png_base64: String,
+    model: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<local_skins::LocalSkinSummary, String> {
+    local_skins::save_local_texture(&state.data_dir, &kind, &png_base64, model.as_deref())
+}
+
+#[tauri::command]
+fn set_local_skin_model(
+    model: String,
+    state: State<'_, AppState>,
+) -> Result<local_skins::LocalSkinSummary, String> {
+    local_skins::set_local_skin_model(&state.data_dir, &model)
+}
+
+#[tauri::command]
+fn clear_local_skin(
+    kind: String,
+    state: State<'_, AppState>,
+) -> Result<local_skins::LocalSkinSummary, String> {
+    local_skins::clear_local_texture(&state.data_dir, &kind)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app_state = AppState::init();
@@ -383,7 +415,11 @@ pub fn run() {
             list_instance_worlds,
             backup_instance_world,
             list_instance_screenshots,
-            open_instance_subfolder
+            open_instance_subfolder,
+            get_local_skin,
+            save_local_skin,
+            set_local_skin_model,
+            clear_local_skin
         ])
         .run(tauri::generate_context!())
         .expect("error while running AmoraLauncher");

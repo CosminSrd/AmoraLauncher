@@ -1,12 +1,16 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { onMount, untrack } from "svelte";
   import {
+    clearLocalSkin,
     completeMicrosoftLogin,
+    getLocalSkin,
     loginYggdrasil,
+    saveLocalSkin,
+    setLocalSkinModel,
     setOfflineAccount,
     startMicrosoftLogin,
   } from "../ipc";
-  import type { Account, DeviceCodePrompt } from "../types";
+  import type { Account, DeviceCodePrompt, LocalSkinSummary } from "../types";
 
   interface Props {
     account: Account;
@@ -32,11 +36,73 @@
   );
   let yggUserInput = $state(untrack(() => account.username));
   let yggPassInput = $state("");
+  let localSkin = $state<LocalSkinSummary>({
+    hasSkin: false,
+    hasCape: false,
+    skinModel: "classic",
+    skinDataUrl: null,
+    capeDataUrl: null,
+  });
+  let skinStatus = $state("");
   let errorMsg = $state("");
   let saving = $state(false);
   let polling = $state(false);
   let devicePrompt = $state<DeviceCodePrompt | null>(null);
   let copiedCode = $state(false);
+
+  onMount(async () => {
+    try {
+      localSkin = await getLocalSkin();
+    } catch {
+      // ignore in browser preview
+    }
+  });
+
+  function readFileAsDataUrl(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ""));
+      reader.onerror = () => reject(new Error("No se pudo leer el archivo PNG."));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function handleLocalTextureUpload(kind: "skin" | "cape", files: FileList | null) {
+    const file = files?.[0];
+    if (!file) return;
+    errorMsg = "";
+    skinStatus = "";
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      localSkin = await saveLocalSkin(kind, dataUrl, localSkin.skinModel);
+      skinStatus =
+        kind === "skin"
+          ? "Skin guardada. Se aplicará automáticamente al pulsar Jugar."
+          : "Capa guardada. Se aplicará automáticamente al pulsar Jugar.";
+    } catch (err) {
+      errorMsg = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async function handleLocalModel(model: "classic" | "slim") {
+    errorMsg = "";
+    try {
+      localSkin = await setLocalSkinModel(model);
+      skinStatus = `Modelo cambiado a ${model === "slim" ? "Alex (Slim)" : "Steve (Clásico)"}.`;
+    } catch (err) {
+      errorMsg = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async function handleClearTexture(kind: "skin" | "cape") {
+    errorMsg = "";
+    try {
+      localSkin = await clearLocalSkin(kind);
+      skinStatus = kind === "skin" ? "Skin personalizada quitada." : "Capa quitada.";
+    } catch (err) {
+      errorMsg = err instanceof Error ? err.message : String(err);
+    }
+  }
 
   async function handleSaveOffline(e: SubmitEvent) {
     e.preventDefault();
@@ -117,13 +183,15 @@
     <header class="modal-header">
       <div class="header-with-skin">
         <img
-          src="https://mc-heads.net/avatar/{encodeURIComponent(nickInput.trim() || account.username)}/64"
+          src={localSkin.skinDataUrl && mode === "offline"
+            ? localSkin.skinDataUrl
+            : `https://mc-heads.net/avatar/${encodeURIComponent(nickInput.trim() || account.username)}/64`}
           alt="Vista previa de skin"
           class="skin-preview"
         />
         <div>
-          <h2 id="account-modal-title">Cuenta de Jugador</h2>
-          <p class="subtitle">Alterna entre Nick Offline, AmoraSkins (Yggdrasil) o Microsoft / Xbox Live.</p>
+          <h2 id="account-modal-title">Cuenta y Skin</h2>
+          <p class="subtitle">Cambia tu nick, sube tu skin/capa local en 1 clic o inicia sesión.</p>
         </div>
       </div>
       <button id="btn-close-account-modal" type="button" class="close-btn" onclick={onClose} aria-label="Cerrar">
@@ -144,7 +212,7 @@
           errorMsg = "";
         }}
       >
-        Offline
+        Offline + Mi Skin
       </button>
       <button
         id="tab-auth-yggdrasil"
@@ -158,7 +226,7 @@
           errorMsg = "";
         }}
       >
-        AmoraSkins
+        Servidor AmoraSkins
       </button>
       <button
         id="tab-auth-microsoft"
@@ -187,6 +255,68 @@
           placeholder="Ej: AmoraPlayer"
           bind:value={nickInput}
         />
+
+        <div class="local-skin-card">
+          <div class="local-skin-head">
+            <span class="field-label">Mi Skin y Capa (integrado, sin cuentas ni servidores)</span>
+            {#if localSkin.hasSkin || localSkin.hasCape}
+              <span class="badge badge-emerald">Activa al jugar</span>
+            {/if}
+          </div>
+
+          <div class="local-skin-actions">
+            <label class="btn-secondary upload-btn">
+              {localSkin.hasSkin ? "Cambiar Skin PNG" : "Subir Skin PNG"}
+              <input
+                type="file"
+                accept="image/png"
+                hidden
+                onchange={(e) =>
+                  handleLocalTextureUpload("skin", (e.currentTarget as HTMLInputElement).files)}
+              />
+            </label>
+            <label class="btn-secondary upload-btn">
+              {localSkin.hasCape ? "Cambiar Capa PNG" : "Subir Capa PNG"}
+              <input
+                type="file"
+                accept="image/png"
+                hidden
+                onchange={(e) =>
+                  handleLocalTextureUpload("cape", (e.currentTarget as HTMLInputElement).files)}
+              />
+            </label>
+            <button
+              type="button"
+              class="btn-secondary"
+              class:active-model={localSkin.skinModel === "classic"}
+              onclick={() => handleLocalModel("classic")}
+            >
+              Steve
+            </button>
+            <button
+              type="button"
+              class="btn-secondary"
+              class:active-model={localSkin.skinModel === "slim"}
+              onclick={() => handleLocalModel("slim")}
+            >
+              Alex
+            </button>
+            {#if localSkin.hasSkin}
+              <button type="button" class="btn-secondary" onclick={() => handleClearTexture("skin")}>
+                Quitar Skin
+              </button>
+            {/if}
+            {#if localSkin.hasCape}
+              <button type="button" class="btn-secondary" onclick={() => handleClearTexture("cape")}>
+                Quitar Capa
+              </button>
+            {/if}
+          </div>
+
+          {#if skinStatus}
+            <p class="skin-ok">{skinStatus}</p>
+          {/if}
+        </div>
 
         <div class="uuid-preview">
           <span class="uuid-label">UUID Offline estándar (RFC 4122 v3):</span>
@@ -431,6 +561,46 @@
     font-size: 0.8rem;
     font-weight: 600;
     color: var(--text-secondary);
+  }
+
+  .local-skin-card {
+    padding: 12px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .local-skin-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .local-skin-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .upload-btn {
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .active-model {
+    border-color: var(--accent-emerald);
+    color: var(--accent-emerald);
+  }
+
+  .skin-ok {
+    font-size: 0.78rem;
+    color: var(--accent-emerald);
   }
 
   .uuid-preview {
