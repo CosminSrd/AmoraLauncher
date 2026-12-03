@@ -1,6 +1,6 @@
 [package]
 name = "amora-launcher"
-version = "0.2.5"
+version = "0.2.6"
 description = "Ultra-lightweight optimized Minecraft launcher powered by Rust & Tauri v2"
 authors = ["CosminSrd"]
 edition = "2024"

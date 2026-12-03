@@ -387,6 +387,26 @@ fn clear_local_skin(
     local_skins::clear_local_texture(&state.data_dir, &kind)
 }
 
+#[tauri::command]
+async fn import_skin_by_username(
+    username: String,
+    state: State<'_, AppState>,
+) -> Result<local_skins::LocalSkinSummary, String> {
+    let client = state.http.clone();
+    let data_dir = state.data_dir.clone();
+    local_skins::import_skin_from_username(&client, &data_dir, &username).await
+}
+
+#[tauri::command]
+async fn import_cape_by_url(
+    url: String,
+    state: State<'_, AppState>,
+) -> Result<local_skins::LocalSkinSummary, String> {
+    let client = state.http.clone();
+    let data_dir = state.data_dir.clone();
+    local_skins::import_cape_from_url(&client, &data_dir, &url).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app_state = AppState::init();
@@ -419,7 +439,9 @@ pub fn run() {
             get_local_skin,
             save_local_skin,
             set_local_skin_model,
-            clear_local_skin
+            clear_local_skin,
+            import_skin_by_username,
+            import_cape_by_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running AmoraLauncher");

@@ -4,7 +4,7 @@ export type OptimizationPreset = "turbo" | "balanced" | "low_resource";
 
 export type ModrinthProjectType = "mod" | "shader" | "resourcepack";
 
-export type NavTab = "play" | "mods" | "gallery" | "settings" | "console";
+export type NavTab = "play" | "mods" | "skins" | "gallery" | "settings" | "console";
 
 export interface LauncherProfile {
   id: string;

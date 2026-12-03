@@ -7,6 +7,7 @@
   import PlayView from "$lib/components/PlayView.svelte";
   import SettingsView from "$lib/components/SettingsView.svelte";
   import SidebarRail from "$lib/components/SidebarRail.svelte";
+  import SkinsView from "$lib/components/SkinsView.svelte";
   import {
     checkForUpdates,
     getLauncherState,
@@ -234,6 +235,8 @@
           profile={activeProfile}
           onUpdateProfile={(updated) => handleUpsertProfile(updated, true)}
         />
+      {:else if activeTab === "skins"}
+        <SkinsView account={appState.activeAccount} />
       {:else if activeTab === "gallery"}
         <GalleryView profile={activeProfile} />
       {:else if activeTab === "settings"}

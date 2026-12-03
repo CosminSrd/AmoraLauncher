@@ -155,6 +155,135 @@ pub fn clear_local_texture(data_dir: &Path, kind: &str) -> Result<LocalSkinSumma
     Ok(get_local_skin_summary(data_dir))
 }
 
+#[derive(Deserialize)]
+struct MojangProfileId {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct MojangSessionProfile {
+    properties: Vec<MojangProp>,
+}
+
+#[derive(Deserialize)]
+struct MojangProp {
+    name: String,
+    value: String,
+}
+
+/// Imports a Minecraft Java player's real PNG skin (and detects Steve/Alex model) in 1 click.
+pub async fn import_skin_from_username(
+    client: &reqwest::Client,
+    data_dir: &Path,
+    username: &str,
+) -> Result<LocalSkinSummary, String> {
+    let clean = username.trim();
+    if clean.len() < 3
+        || clean.len() > 16
+        || !clean.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return Err("Introduce un nombre de jugador de Minecraft válido (3–16 caracteres).".into());
+    }
+
+    let mut skin_url: Option<String> = None;
+    let mut detected_model = "classic".to_string();
+
+    // Try official Mojang API first to get exact skin URL and Steve/Alex model
+    if let Ok(resp) = client
+        .get(format!("https://api.mojang.com/users/profiles/minecraft/{clean}"))
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(prof) = resp.json::<MojangProfileId>().await {
+                if let Ok(sess) = client
+                    .get(format!(
+                        "https://sessionserver.mojang.com/session/minecraft/profile/{}",
+                        prof.id
+                    ))
+                    .send()
+                    .await
+                {
+                    if let Ok(sp) = sess.json::<MojangSessionProfile>().await {
+                        if let Some(tex_prop) = sp.properties.iter().find(|p| p.name == "textures") {
+                            if let Ok(decoded) = B64.decode(&tex_prop.value) {
+                                if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&decoded) {
+                                    if let Some(url) = v["textures"]["SKIN"]["url"].as_str() {
+                                        skin_url = Some(url.replace("http://", "https://"));
+                                    }
+                                    if v["textures"]["SKIN"]["metadata"]["model"].as_str() == Some("slim") {
+                                        detected_model = "slim".to_string();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let download_url = skin_url.unwrap_or_else(|| format!("https://mc-heads.net/download/{clean}"));
+    let resp = client
+        .get(&download_url)
+        .send()
+        .await
+        .map_err(|e| format!("Error descargando skin de '{clean}': {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("No se encontró una skin pública para el jugador '{clean}'."));
+    }
+
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Error leyendo imagen de skin: {e}"))?;
+
+    validate_png_bytes(&bytes, "skin")?;
+    let dir = skins_dir(data_dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("skin.png"), &bytes)
+        .map_err(|e| format!("No se pudo guardar skin.png: {e}"))?;
+    write_meta(data_dir, &detected_model)?;
+
+    Ok(get_local_skin_summary(data_dir))
+}
+
+/// Downloads an official Minecraft cape texture from `textures.minecraft.net` in 1 click.
+pub async fn import_cape_from_url(
+    client: &reqwest::Client,
+    data_dir: &Path,
+    url: &str,
+) -> Result<LocalSkinSummary, String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://textures.minecraft.net/texture/") {
+        return Err("Solo se permiten capas desde https://textures.minecraft.net/texture/.".into());
+    }
+
+    let resp = client
+        .get(trimmed)
+        .send()
+        .await
+        .map_err(|e| format!("Error descargando capa: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("No se pudo descargar la capa (HTTP {}).", resp.status()));
+    }
+
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Error leyendo capa PNG: {e}"))?;
+
+    validate_png_bytes(&bytes, "cape")?;
+    let dir = skins_dir(data_dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("cape.png"), &bytes)
+        .map_err(|e| format!("No se pudo guardar cape.png: {e}"))?;
+
+    Ok(get_local_skin_summary(data_dir))
+}
+
 // ---------------------------------------------------------------------------
 // Ultra-lightweight embedded Yggdrasil micro-server on 127.0.0.1 (zero Axum!)
 // ---------------------------------------------------------------------------

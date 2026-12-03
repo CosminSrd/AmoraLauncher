@@ -562,6 +562,20 @@ export async function clearLocalSkin(kind: "skin" | "cape"): Promise<LocalSkinSu
   };
 }
 
+export async function importSkinByUsername(username: string): Promise<LocalSkinSummary> {
+  if (isTauri()) {
+    return invoke<LocalSkinSummary>("import_skin_by_username", { username });
+  }
+  throw new Error("La importación directa de skins requiere la aplicación de escritorio.");
+}
+
+export async function importCapeByUrl(url: string): Promise<LocalSkinSummary> {
+  if (isTauri()) {
+    return invoke<LocalSkinSummary>("import_cape_by_url", { url });
+  }
+  throw new Error("La importación directa de capas requiere la aplicación de escritorio.");
+}
+
 export async function saveSettings(settings: LauncherSettings): Promise<LauncherSettings> {
   if (isTauri()) return invoke<LauncherSettings>("save_settings", { settings });
   const state = loadBrowserState();
