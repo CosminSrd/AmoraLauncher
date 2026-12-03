@@ -4,6 +4,7 @@
     clearLocalSkin,
     getLocalSkin,
     importCapeByUrl,
+    importSkinByUrl,
     importSkinByUsername,
     saveLocalSkin,
     setLocalSkinModel,
@@ -106,14 +107,19 @@
     }
   }
 
-  async function handleEquipPlayerSkin(nick: string) {
-    const clean = nick.trim();
+  async function handleEquipPlayerSkin(nickOrUrl: string) {
+    const clean = nickOrUrl.trim();
     if (!clean) return;
     busy = true;
     errorMsg = "";
     try {
-      localSkin = await importSkinByUsername(clean);
-      showToast(`Skin de '${clean}' descargada y equipada. ¡Lista para jugar!`);
+      if (clean.startsWith("https://")) {
+        localSkin = await importSkinByUrl(clean);
+        showToast("Skin importada desde enlace y equipada. ¡Lista para jugar!");
+      } else {
+        localSkin = await importSkinByUsername(clean);
+        showToast(`Skin de '${clean}' descargada y equipada. ¡Lista para jugar!`);
+      }
     } catch (e) {
       errorMsg = e instanceof Error ? e.message : String(e);
     } finally {
@@ -318,11 +324,11 @@
 
   <!-- Search Minecraft player skin -->
   <div class="surface-card section-card">
-    <h2>Buscar Skin por nombre de jugador (Mojang / NameMC)</h2>
+    <h2>Buscar Skin por nombre de jugador o enlace de NameMC</h2>
     <form class="search-row" onsubmit={handleSearchSubmit}>
       <input
         class="input-field mono"
-        placeholder="Escribe un nick de Minecraft (ej. Dream, ElRichMC, Technoblade...)"
+        placeholder="Nick (ej. Dream, ElRichMC) o enlace https://es.namemc.com/skin/..."
         bind:value={searchNick}
       />
       <button type="submit" class="btn-secondary">Previsualizar</button>
@@ -413,11 +419,11 @@
     <form class="search-row cape-url-form" onsubmit={handleImportCapeUrl}>
       <input
         class="input-field mono"
-        placeholder="O pega una URL oficial https://textures.minecraft.net/texture/..."
+        placeholder="Pega enlace de NameMC (https://es.namemc.com/cape/...) o cualquier URL PNG directa"
         bind:value={capeUrlInput}
       />
       <button type="submit" class="btn-secondary" disabled={busy || !capeUrlInput.trim()}>
-        Importar URL
+        Importar Capa
       </button>
     </form>
   </div>

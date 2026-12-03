@@ -249,25 +249,87 @@ pub async fn import_skin_from_username(
     Ok(get_local_skin_summary(data_dir))
 }
 
-/// Downloads an official Minecraft cape texture from `textures.minecraft.net` in 1 click.
+/// Resolves NameMC page links (e.g. `https://es.namemc.com/cape/e22327fef7324090` or `/skin/<id>`)
+/// into their direct PNG CDN URL `https://s.namemc.com/i/<id>.png`, or keeps any direct HTTPS URL.
+pub fn resolve_texture_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if !trimmed.starts_with("https://") {
+        return Err("La URL debe empezar por https:// (ej. https://es.namemc.com/cape/...).".into());
+    }
+    let without_query = trimmed.split(['?', '#']).next().unwrap_or(trimmed).trim_end_matches('/');
+
+    // Match https://<lang>.namemc.com/(cape|skin|texture)/<hex_id>
+    if let Some(after_scheme) = without_query.strip_prefix("https://") {
+        let mut parts = after_scheme.split('/');
+        let host = parts.next().unwrap_or("");
+        if host == "namemc.com" || host.ends_with(".namemc.com") {
+            if host == "s.namemc.com" {
+                return Ok(without_query.to_string());
+            }
+            let kind_seg = parts.next().unwrap_or("");
+            let id_seg = parts.next().unwrap_or("").trim_end_matches(".png");
+            if matches!(kind_seg, "cape" | "skin" | "texture")
+                && !id_seg.is_empty()
+                && id_seg.chars().all(|c| c.is_ascii_hexdigit())
+            {
+                return Ok(format!("https://s.namemc.com/i/{id_seg}.png"));
+            }
+        }
+    }
+
+    Ok(trimmed.to_string())
+}
+
+/// Downloads a skin PNG from a NameMC skin link or direct HTTPS PNG URL.
+pub async fn import_skin_from_url(
+    client: &reqwest::Client,
+    data_dir: &Path,
+    url: &str,
+) -> Result<LocalSkinSummary, String> {
+    let direct_url = resolve_texture_url(url)?;
+    let resp = client
+        .get(&direct_url)
+        .send()
+        .await
+        .map_err(|e| format!("Error descargando skin desde URL: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("No se pudo descargar la skin (HTTP {}).", resp.status()));
+    }
+
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Error leyendo skin PNG: {e}"))?;
+
+    validate_png_bytes(&bytes, "skin")?;
+    let dir = skins_dir(data_dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("skin.png"), &bytes)
+        .map_err(|e| format!("No se pudo guardar skin.png: {e}"))?;
+
+    Ok(get_local_skin_summary(data_dir))
+}
+
+/// Downloads a cape PNG from a NameMC cape link (`https://es.namemc.com/cape/...`),
+/// `textures.minecraft.net`, or any direct HTTPS PNG URL.
 pub async fn import_cape_from_url(
     client: &reqwest::Client,
     data_dir: &Path,
     url: &str,
 ) -> Result<LocalSkinSummary, String> {
-    let trimmed = url.trim();
-    if !trimmed.starts_with("https://textures.minecraft.net/texture/") {
-        return Err("Solo se permiten capas desde https://textures.minecraft.net/texture/.".into());
-    }
-
+    let direct_url = resolve_texture_url(url)?;
     let resp = client
-        .get(trimmed)
+        .get(&direct_url)
         .send()
         .await
         .map_err(|e| format!("Error descargando capa: {e}"))?;
 
     if !resp.status().is_success() {
-        return Err(format!("No se pudo descargar la capa (HTTP {}).", resp.status()));
+        return Err(format!(
+            "No se pudo descargar la capa desde {direct_url} (HTTP {}).",
+            resp.status()
+        ));
     }
 
     let bytes = resp
@@ -517,5 +579,21 @@ mod tests {
         assert_eq!(validate_png_bytes(&fake_png, "skin"), Ok((64, 64)));
         assert!(validate_png_bytes(&fake_png, "cape").is_err());
         assert!(validate_png_bytes(b"not-a-png", "skin").is_err());
+    }
+
+    #[test]
+    fn resolves_namemc_cape_and_skin_urls() {
+        assert_eq!(
+            resolve_texture_url("https://es.namemc.com/cape/e22327fef7324090").unwrap(),
+            "https://s.namemc.com/i/e22327fef7324090.png"
+        );
+        assert_eq!(
+            resolve_texture_url("https://namemc.com/skin/e0a8bfb223df25c8").unwrap(),
+            "https://s.namemc.com/i/e0a8bfb223df25c8.png"
+        );
+        assert_eq!(
+            resolve_texture_url("https://s.namemc.com/i/e22327fef7324090.png").unwrap(),
+            "https://s.namemc.com/i/e22327fef7324090.png"
+        );
     }
 }

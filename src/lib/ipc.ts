@@ -569,6 +569,13 @@ export async function importSkinByUsername(username: string): Promise<LocalSkinS
   throw new Error("La importación directa de skins requiere la aplicación de escritorio.");
 }
 
+export async function importSkinByUrl(url: string): Promise<LocalSkinSummary> {
+  if (isTauri()) {
+    return invoke<LocalSkinSummary>("import_skin_by_url", { url });
+  }
+  throw new Error("La importación directa de skins requiere la aplicación de escritorio.");
+}
+
 export async function importCapeByUrl(url: string): Promise<LocalSkinSummary> {
   if (isTauri()) {
     return invoke<LocalSkinSummary>("import_cape_by_url", { url });

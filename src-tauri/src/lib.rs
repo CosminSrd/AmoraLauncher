@@ -398,6 +398,16 @@ async fn import_skin_by_username(
 }
 
 #[tauri::command]
+async fn import_skin_by_url(
+    url: String,
+    state: State<'_, AppState>,
+) -> Result<local_skins::LocalSkinSummary, String> {
+    let client = state.http.clone();
+    let data_dir = state.data_dir.clone();
+    local_skins::import_skin_from_url(&client, &data_dir, &url).await
+}
+
+#[tauri::command]
 async fn import_cape_by_url(
     url: String,
     state: State<'_, AppState>,
@@ -441,6 +451,7 @@ pub fn run() {
             set_local_skin_model,
             clear_local_skin,
             import_skin_by_username,
+            import_skin_by_url,
             import_cape_by_url
         ])
         .run(tauri::generate_context!())

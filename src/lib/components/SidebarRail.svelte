@@ -61,7 +61,7 @@
     <img src="/assets/amora-logo.webp" alt="Logo de AmoraLauncher" class="brand-logo" />
     <div class="brand-copy">
       <span class="brand-name">Amora</span>
-      <span class="brand-sub mono">v{updateInfo?.currentVersion ?? "0.2.6"} · Rust</span>
+      <span class="brand-sub mono">v{updateInfo?.currentVersion ?? "0.2.7"} · Rust</span>
     </div>
   </div>
 
