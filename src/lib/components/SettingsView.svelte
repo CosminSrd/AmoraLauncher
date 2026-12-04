@@ -105,6 +105,37 @@
       </div>
     </article>
 
+    <!-- Accent Theme Picker (0 MB RAM overhead) -->
+    <article class="panel surface-card">
+      <div class="panel-top">
+        <div>
+          <h2>Color de Acento</h2>
+          <p class="panel-hint">Personaliza el estilo visual del launcher al instante sin coste de rendimiento.</p>
+        </div>
+      </div>
+      <div class="preset-grid">
+        {#each [
+          { id: "emerald", label: "Esmeralda", hex: "#34b87d" },
+          { id: "amethyst", label: "Amatista", hex: "#9c63f2" },
+          { id: "amber", label: "Ámbar", hex: "#f2a024" },
+          { id: "cyan", label: "Cian", hex: "#22b8e6" },
+          { id: "ruby", label: "Rubí", hex: "#e64560" },
+        ] as theme (theme.id)}
+          <button
+            type="button"
+            class="preset-card"
+            class:active={(settings.accentTheme ?? "emerald") === theme.id}
+            onclick={() => updateField("accentTheme", theme.id as LauncherSettings["accentTheme"])}
+          >
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span style="width:12px;height:12px;border-radius:999px;background:{theme.hex};display:inline-block;"></span>
+              <strong>{theme.label}</strong>
+            </div>
+          </button>
+        {/each}
+      </div>
+    </article>
+
     <!-- JVM GC Optimizer -->
     <article class="panel surface-card">
       <div class="panel-top">

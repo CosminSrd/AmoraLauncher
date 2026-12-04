@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { openInstanceSubfolder, searchMods } from "../ipc";
+  import { openInstanceSubfolder, searchMods, updateInstalledMods } from "../ipc";
   import type {
     LauncherProfile,
     ModrinthMod,
@@ -22,6 +22,8 @@
   let query = $state("");
   let items = $state<ModrinthMod[]>([]);
   let loading = $state(false);
+  let updatingMods = $state(false);
+  let updateMsg = $state("");
 
   const CORE_STACK = [
     "sodium",
@@ -156,6 +158,23 @@
     void openInstanceSubfolder(profile.id, folder);
   }
 
+  async function handleUpdateMods() {
+    updatingMods = true;
+    updateMsg = "";
+    try {
+      const updated = await updateInstalledMods(profile.id);
+      updateMsg =
+        updated.length > 0
+          ? `Actualizados ${updated.length} mods: ${updated.slice(0, 3).join(", ")}${updated.length > 3 ? "..." : ""}`
+          : "Todos tus mods ya están en la última versión compatible.";
+      setTimeout(() => (updateMsg = ""), 4500);
+    } catch (e) {
+      updateMsg = e instanceof Error ? e.message : String(e);
+    } finally {
+      updatingMods = false;
+    }
+  }
+
   function formatDownloads(num: number): string {
     if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
     if (num >= 1_000) return `${(num / 1_000).toFixed(0)}K`;
@@ -237,6 +256,16 @@
       </div>
 
       <div class="quick-actions">
+        {#if projectType === "mod" && profile.installedMods.length > 0}
+          <button
+            type="button"
+            class="btn-secondary compact-btn"
+            disabled={updatingMods}
+            onclick={handleUpdateMods}
+          >
+            {updatingMods ? "Comprobando..." : "Actualizar Mods"}
+          </button>
+        {/if}
         {#if projectType === "mod" && missingCoreCount > 0}
           <button
             id="btn-apply-perf-pack"
@@ -252,6 +281,9 @@
         </button>
       </div>
     </div>
+    {#if updateMsg}
+      <div class="info-strip surface-card">{updateMsg}</div>
+    {/if}
   </header>
 
   {#if subView === "installed"}

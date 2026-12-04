@@ -71,6 +71,12 @@
     );
   });
 
+  $effect(() => {
+    if (typeof document !== "undefined" && appState?.settings) {
+      document.documentElement.dataset.accent = appState.settings.accentTheme ?? "emerald";
+    }
+  });
+
   async function refreshPreview(profileId?: string) {
     launchPreview = await previewLaunchCommand(profileId);
   }
@@ -225,6 +231,10 @@
           {crashReport}
           onSelectProfile={handleSelectProfile}
           onSaveProfile={handleUpsertProfile}
+          onStateReplaced={(next) => {
+            appState = next;
+            void refreshPreview(next.activeProfileId);
+          }}
           onLaunch={handleLaunch}
           onOpenMods={() => (activeTab = "mods")}
           onOpenConsole={() => (activeTab = "console")}

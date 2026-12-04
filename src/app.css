@@ -40,6 +40,30 @@
   --ease-snappy: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
+:root[data-accent="amethyst"] {
+  --accent-primary: hsl(265, 78%, 64%);
+  --accent-primary-hover: hsl(265, 82%, 70%);
+  --accent-soft: hsla(265, 78%, 64%, 0.16);
+}
+
+:root[data-accent="amber"] {
+  --accent-primary: hsl(36, 90%, 54%);
+  --accent-primary-hover: hsl(36, 94%, 60%);
+  --accent-soft: hsla(36, 90%, 54%, 0.16);
+}
+
+:root[data-accent="cyan"] {
+  --accent-primary: hsl(194, 82%, 52%);
+  --accent-primary-hover: hsl(194, 86%, 58%);
+  --accent-soft: hsla(194, 82%, 52%, 0.16);
+}
+
+:root[data-accent="ruby"] {
+  --accent-primary: hsl(350, 78%, 58%);
+  --accent-primary-hover: hsl(350, 82%, 64%);
+  --accent-soft: hsla(350, 78%, 58%, 0.16);
+}
+
 *,
 *::before,
 *::after {

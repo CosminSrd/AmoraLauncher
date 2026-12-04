@@ -7,6 +7,7 @@ pub mod local_skins;
 pub mod media;
 pub mod minecraft;
 pub mod models;
+pub mod mrpack;
 pub mod security;
 pub mod system;
 pub mod updater;
@@ -417,6 +418,84 @@ async fn import_cape_by_url(
     local_skins::import_cape_from_url(&client, &data_dir, &url).await
 }
 
+#[tauri::command]
+async fn import_mrpack(
+    mrpack_base64: String,
+    state: State<'_, AppState>,
+) -> Result<PersistedState, String> {
+    let client = state.http.clone();
+    let data_dir = state.data_dir.clone();
+    let profile = mrpack::import_mrpack_archive(&client, &data_dir, &mrpack_base64).await?;
+    let snapshot = {
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "Error guardando instancia .mrpack".to_string())?;
+        guard.active_profile_id = profile.id.clone();
+        guard.profiles.insert(0, profile);
+        guard.clone()
+    };
+    state.save()?;
+    Ok(snapshot)
+}
+
+#[tauri::command]
+async fn export_mrpack(
+    profile_id: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let profile = {
+        let guard = state
+            .inner
+            .lock()
+            .map_err(|_| "Error leyendo perfil".to_string())?;
+        guard
+            .profiles
+            .iter()
+            .find(|p| p.id == profile_id)
+            .cloned()
+            .ok_or_else(|| "Perfil no encontrado".to_string())?
+    };
+    let data_dir = state.data_dir.clone();
+    tokio::task::spawn_blocking(move || mrpack::export_profile_mrpack(&data_dir, &profile))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn update_installed_mods(
+    profile_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    let profile = {
+        let guard = state
+            .inner
+            .lock()
+            .map_err(|_| "Error leyendo perfil".to_string())?;
+        guard
+            .profiles
+            .iter()
+            .find(|p| p.id == profile_id)
+            .cloned()
+            .ok_or_else(|| "Perfil no encontrado".to_string())?
+    };
+    let client = state.http.clone();
+    let data_dir = state.data_dir.clone();
+    mrpack::update_profile_mods(&client, &data_dir, &profile).await
+}
+
+#[tauri::command]
+async fn import_vanilla_minecraft(
+    profile_id: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    security::validate_safe_id(&profile_id)?;
+    let data_dir = state.data_dir.clone();
+    tokio::task::spawn_blocking(move || mrpack::import_official_minecraft(&data_dir, &profile_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app_state = AppState::init();
@@ -452,7 +531,11 @@ pub fn run() {
             clear_local_skin,
             import_skin_by_username,
             import_skin_by_url,
-            import_cape_by_url
+            import_cape_by_url,
+            import_mrpack,
+            export_mrpack,
+            update_installed_mods,
+            import_vanilla_minecraft
         ])
         .run(tauri::generate_context!())
         .expect("error while running AmoraLauncher");

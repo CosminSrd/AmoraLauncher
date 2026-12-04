@@ -1259,6 +1259,34 @@ where
         }
     }
 
+    if let Some(ref srv) = profile.quick_play_server {
+        let addr = srv.trim();
+        if !addr.is_empty() {
+            let parts: Vec<u32> = profile
+                .mc_version
+                .split('.')
+                .filter_map(|s| s.parse().ok())
+                .collect();
+            let supports_quick_play = match parts.as_slice() {
+                [maj, ..] if *maj >= 20 => true,
+                [1, min, ..] if *min >= 20 => true,
+                _ => false,
+            };
+            if supports_quick_play {
+                full_args.push("--quickPlayMultiplayer".to_string());
+                full_args.push(addr.to_string());
+            } else if let Some((host, port)) = addr.split_once(':') {
+                full_args.push("--server".to_string());
+                full_args.push(host.to_string());
+                full_args.push("--port".to_string());
+                full_args.push(port.to_string());
+            } else {
+                full_args.push("--server".to_string());
+                full_args.push(addr.to_string());
+            }
+        }
+    }
+
     Ok(PreparedLaunch {
         java_bin,
         full_args,

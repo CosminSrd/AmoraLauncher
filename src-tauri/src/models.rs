@@ -46,6 +46,8 @@ pub struct LauncherProfile {
     pub installed_shaders: Vec<String>,
     #[serde(default)]
     pub installed_resourcepacks: Vec<String>,
+    #[serde(default)]
+    pub quick_play_server: Option<String>,
     pub last_played: Option<String>,
 }
 
@@ -116,6 +118,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_accent() -> String {
+    "emerald".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LauncherSettings {
@@ -131,6 +137,8 @@ pub struct LauncherSettings {
     pub close_on_launch: bool,
     pub show_snapshots: bool,
     pub concurrent_downloads: u8,
+    #[serde(default = "default_accent")]
+    pub accent_theme: String,
 }
 
 impl Default for LauncherSettings {
@@ -145,6 +153,7 @@ impl Default for LauncherSettings {
             close_on_launch: false,
             show_snapshots: false,
             concurrent_downloads: 8,
+            accent_theme: "emerald".to_string(),
         }
     }
 }

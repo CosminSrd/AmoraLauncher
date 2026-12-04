@@ -583,6 +583,34 @@ export async function importCapeByUrl(url: string): Promise<LocalSkinSummary> {
   throw new Error("La importación directa de capas requiere la aplicación de escritorio.");
 }
 
+export async function importMrpack(mrpackBase64: string): Promise<PersistedState> {
+  if (isTauri()) {
+    return invoke<PersistedState>("import_mrpack", { mrpackBase64 });
+  }
+  throw new Error("La importación de .mrpack requiere la aplicación de escritorio.");
+}
+
+export async function exportMrpack(profileId: string): Promise<string> {
+  if (isTauri()) {
+    return invoke<string>("export_mrpack", { profileId });
+  }
+  throw new Error("La exportación de .mrpack requiere la aplicación de escritorio.");
+}
+
+export async function updateInstalledMods(profileId: string): Promise<string[]> {
+  if (isTauri()) {
+    return invoke<string[]>("update_installed_mods", { profileId });
+  }
+  return [];
+}
+
+export async function importVanillaMinecraft(profileId: string): Promise<string> {
+  if (isTauri()) {
+    return invoke<string>("import_vanilla_minecraft", { profileId });
+  }
+  throw new Error("Importar desde .minecraft requiere la aplicación de escritorio.");
+}
+
 export async function saveSettings(settings: LauncherSettings): Promise<LauncherSettings> {
   if (isTauri()) return invoke<LauncherSettings>("save_settings", { settings });
   const state = loadBrowserState();

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { exportMrpack, importMrpack, importVanillaMinecraft } from "../ipc";
   import type {
     CrashReport,
     LauncherProfile,
@@ -7,6 +8,7 @@
     McVersionEntry,
     Modloader,
     OptimizationPreset,
+    PersistedState,
   } from "../types";
 
   interface Props {
@@ -19,6 +21,7 @@
     crashReport: CrashReport | null;
     onSelectProfile: (id: string) => void;
     onSaveProfile: (profile: LauncherProfile, setActive: boolean) => void;
+    onStateReplaced?: (next: PersistedState) => void;
     onLaunch: () => void;
     onOpenMods: () => void;
     onOpenConsole: () => void;
@@ -35,6 +38,7 @@
     crashReport,
     onSelectProfile,
     onSaveProfile,
+    onStateReplaced,
     onLaunch,
     onOpenMods,
     onOpenConsole,
@@ -46,6 +50,9 @@
   let draftVersion = $state("1.21.4");
   let draftLoader = $state<Modloader>("fabric");
   let draftOpt = $state<OptimizationPreset>("turbo");
+  let toolBusy = $state(false);
+  let toolMessage = $state<string | null>(null);
+  let mrpackInputEl: HTMLInputElement | null = $state(null);
 
   let versionOptions = $derived.by(() => {
     const hasActive = versions.some((v) => v.id === activeProfile.mcVersion);
@@ -97,6 +104,70 @@
     );
   }
 
+  function handleQuickPlayChange(rawValue: string) {
+    const trimmed = rawValue.trim();
+    const nextVal = trimmed.length > 0 ? trimmed : null;
+    if ((activeProfile.quickPlayServer ?? null) === nextVal) return;
+    onSaveProfile(
+      {
+        ...activeProfile,
+        quickPlayServer: nextVal,
+      },
+      true,
+    );
+  }
+
+  async function handleMrpackSelected(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    toolBusy = true;
+    toolMessage = `Importando ${file.name}...`;
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
+      const b64 = btoa(bin);
+      const nextState = await importMrpack(b64);
+      onStateReplaced?.(nextState);
+      toolMessage = `Modpack ${file.name} importado y activado correctamente.`;
+    } catch (err) {
+      toolMessage = `Error importando .mrpack: ${String(err)}`;
+    } finally {
+      toolBusy = false;
+    }
+  }
+
+  async function handleExportMrpack() {
+    toolBusy = true;
+    toolMessage = "Exportando perfil a .mrpack...";
+    try {
+      const outPath = await exportMrpack(activeProfile.id);
+      toolMessage = `Exportado en: ${outPath}`;
+    } catch (err) {
+      toolMessage = `Error exportando .mrpack: ${String(err)}`;
+    } finally {
+      toolBusy = false;
+    }
+  }
+
+  async function handleImportVanilla() {
+    toolBusy = true;
+    toolMessage = "Importando mundos y capturas desde .minecraft...";
+    try {
+      const summary = await importVanillaMinecraft(activeProfile.id);
+      toolMessage = summary;
+    } catch (err) {
+      toolMessage = `No se pudo importar desde .minecraft: ${String(err)}`;
+    } finally {
+      toolBusy = false;
+    }
+  }
+
   function handleCreateProfile(e: SubmitEvent) {
     e.preventDefault();
     const cleanName =
@@ -116,6 +187,7 @@
       installedShaders: [],
       installedResourcepacks: [],
       lastPlayed: "Recién creado",
+      quickPlayServer: null,
     };
     onSaveProfile(newProfile, true);
     draftName = "";
@@ -182,15 +254,60 @@
   <div class="profiles-section">
     <div class="section-header">
       <h2>Tus Instancias Optimizadas</h2>
-      <button
-        id="btn-new-profile"
-        type="button"
-        class="btn-secondary"
-        onclick={() => (showCreator = !showCreator)}
-      >
-        {showCreator ? "Cancelar" : "+ Nueva Instancia"}
-      </button>
+      <div class="section-actions">
+        <input
+          bind:this={mrpackInputEl}
+          type="file"
+          accept=".mrpack,application/zip"
+          class="sr-only"
+          onchange={handleMrpackSelected}
+        />
+        <button
+          type="button"
+          class="btn-secondary btn-compact"
+          disabled={toolBusy}
+          onclick={() => mrpackInputEl?.click()}
+          title="Importar un modpack .mrpack de Modrinth"
+        >
+          Importar .mrpack
+        </button>
+        <button
+          type="button"
+          class="btn-secondary btn-compact"
+          disabled={toolBusy}
+          onclick={handleExportMrpack}
+          title="Exportar el perfil activo como .mrpack"
+        >
+          Exportar .mrpack
+        </button>
+        <button
+          type="button"
+          class="btn-secondary btn-compact"
+          disabled={toolBusy}
+          onclick={handleImportVanilla}
+          title="Copiar mundos y capturas desde tu .minecraft oficial"
+        >
+          Importar .minecraft
+        </button>
+        <button
+          id="btn-new-profile"
+          type="button"
+          class="btn-secondary btn-compact"
+          onclick={() => (showCreator = !showCreator)}
+        >
+          {showCreator ? "Cancelar" : "+ Nueva Instancia"}
+        </button>
+      </div>
     </div>
+
+    {#if toolMessage}
+      <div class="tool-notice surface-card">
+        <span>{toolMessage}</span>
+        <button type="button" class="btn-secondary btn-compact" onclick={() => (toolMessage = null)}>
+          OK
+        </button>
+      </div>
+    {/if}
 
     {#if showCreator}
       <form class="creator-card surface-card" onsubmit={handleCreateProfile}>
@@ -319,6 +436,19 @@
           <option value="neoforge">NeoForge</option>
           <option value="forge">Forge</option>
         </select>
+      </div>
+
+      <div class="dock-field dock-quickplay">
+        <label for="quick-play-ip">Servidor rápido (opcional)</label>
+        <input
+          id="quick-play-ip"
+          type="text"
+          class="input-field mono"
+          placeholder="ej. play.mi-server.gg"
+          value={activeProfile.quickPlayServer ?? ""}
+          onchange={(e) =>
+            handleQuickPlayChange((e.currentTarget as HTMLInputElement).value)}
+        />
       </div>
     </div>
 
@@ -719,5 +849,42 @@
     .dock-field {
       flex: 1;
     }
+  }
+
+  .section-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .btn-compact {
+    padding: 6px 11px;
+    font-size: 0.78rem;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .tool-notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    font-size: 0.82rem;
+    color: var(--text-primary);
+    border-color: var(--accent-border);
+  }
+
+  .dock-quickplay {
+    min-width: 175px;
   }
 </style>

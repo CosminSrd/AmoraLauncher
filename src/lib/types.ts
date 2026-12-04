@@ -17,6 +17,7 @@ export interface LauncherProfile {
   installedMods: string[];
   installedShaders: string[];
   installedResourcepacks: string[];
+  quickPlayServer?: string | null;
   lastPlayed: string | null;
 }
 
@@ -80,6 +81,7 @@ export interface LauncherSettings {
   closeOnLaunch: boolean;
   showSnapshots: boolean;
   concurrentDownloads: number;
+  accentTheme?: "emerald" | "amethyst" | "amber" | "cyan" | "ruby";
 }
 
 export interface PersistedState {

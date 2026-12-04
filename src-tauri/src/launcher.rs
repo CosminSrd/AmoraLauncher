@@ -60,6 +60,7 @@ impl Default for PersistedState {
                 ],
                 installed_shaders: vec![],
                 installed_resourcepacks: vec![],
+                quick_play_server: None,
                 last_played: Some("Listo para jugar".into()),
             },
             LauncherProfile {
@@ -73,6 +74,7 @@ impl Default for PersistedState {
                 installed_mods: vec!["sodium".into(), "ferrite-core".into(), "entityculling".into()],
                 installed_shaders: vec![],
                 installed_resourcepacks: vec![],
+                quick_play_server: None,
                 last_played: None,
             },
             LauncherProfile {
@@ -86,6 +88,7 @@ impl Default for PersistedState {
                 installed_mods: vec![],
                 installed_shaders: vec![],
                 installed_resourcepacks: vec![],
+                quick_play_server: None,
                 last_played: None,
             },
         ];
