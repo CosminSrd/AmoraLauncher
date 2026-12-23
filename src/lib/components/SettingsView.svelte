@@ -63,9 +63,7 @@
 <section class="settings-screen">
   <header>
     <h1>Java y Recursos</h1>
-    <p class="view-sub">
-      Ajustes esenciales y sin relleno: asigna la memoria justa y deja que el motor elija los mejores flags de recolector de basura.
-    </p>
+    <p class="view-sub">Memoria RAM, flags JVM, runtimes de Java y actualizaciones.</p>
   </header>
 
   <div class="settings-stack">
@@ -73,10 +71,9 @@
     <article class="panel surface-card">
       <div class="panel-top">
         <div>
-          <h2>Memoria RAM para Minecraft</h2>
+          <h2>Memoria RAM</h2>
           <p class="panel-hint">
-            Asignar demasiada RAM provoca tirones de Garbage Collector. Recomendado para tu equipo:
-            <strong class="mono">{formatGb(telemetry?.recommendedRamMb ?? 4096)}</strong>.
+            Recomendado para tu equipo: <strong class="mono">{formatGb(telemetry?.recommendedRamMb ?? 4096)}</strong>.
           </p>
         </div>
         <div class="ram-readout mono">
@@ -99,7 +96,7 @@
       />
 
       <div class="ram-scale mono">
-        <span>1.0 GB (Mínimo)</span>
+        <span>1.0 GB</span>
         <button
           id="btn-apply-recommended-ram"
           type="button"
@@ -110,9 +107,9 @@
             updateField("allocatedRamMb", rec);
           }}
         >
-          Aplicar óptimo ({formatGb(telemetry?.recommendedRamMb ?? 4096)})
+          Aplicar {formatGb(telemetry?.recommendedRamMb ?? 4096)}
         </button>
-        <span>{formatGb(maxSliderRam)} (Máx seguro)</span>
+        <span>{formatGb(maxSliderRam)}</span>
       </div>
     </article>
 
@@ -120,9 +117,9 @@
     <article class="panel surface-card">
       <div class="panel-top">
         <div>
-          <h2>Motor de Optimización JVM</h2>
+          <h2>Flags JVM</h2>
           <p class="panel-hint">
-            Configura automáticamente los argumentos de memoria según tu versión de Java.
+            Selección de recolector de basura según la versión de Java.
           </p>
         </div>
       </div>
@@ -135,8 +132,8 @@
           class:selected={settings.jvmPreset === "auto_optimized"}
           onclick={() => updateField("jvmPreset", "auto_optimized")}
         >
-          <strong>Auto Inteligente</strong>
-          <span>ZGC en Java 21+ Turbo y Aikar G1GC en Java 8/17</span>
+          <strong>Auto</strong>
+          <span>ZGC en Java 21+ y Aikar G1GC en Java 8/17</span>
         </button>
 
         <button
@@ -146,8 +143,8 @@
           class:selected={settings.jvmPreset === "zgc"}
           onclick={() => updateField("jvmPreset", "zgc")}
         >
-          <strong>Generational ZGC</strong>
-          <span>Pausas menores a 1ms para Java 21+ / 25 con 4GB+ RAM</span>
+          <strong>ZGC Generacional</strong>
+          <span>Baja latencia para Java 21+ con 4 GB+</span>
         </button>
 
         <button
@@ -158,7 +155,7 @@
           onclick={() => updateField("jvmPreset", "aikar_g1gc")}
         >
           <strong>Aikar G1GC</strong>
-          <span>Clásico y estable para todas las versiones y modpacks</span>
+          <span>Compatible con todas las versiones y modpacks</span>
         </button>
 
         <button
@@ -168,8 +165,8 @@
           class:selected={settings.jvmPreset === "low_ram"}
           onclick={() => updateField("jvmPreset", "low_ram")}
         >
-          <strong>Modo Low-RAM</strong>
-          <span>Deduplicación de strings y heap compacto para PCs modestos</span>
+          <strong>Low-RAM</strong>
+          <span>Heap compacto para equipos con poca memoria</span>
         </button>
       </div>
 
@@ -190,23 +187,23 @@
 
       {#if launchPreview}
         <div class="flags-preview">
-          <span class="flags-title">Flags activos generados:</span>
+          <span class="flags-title">Flags activos:</span>
           <code class="mono">{launchPreview.jvmArgs.join(" ")}</code>
         </div>
       {/if}
     </article>
 
-    <!-- Java Runtime & Minimalism -->
+    <!-- Java Runtime & Behavior -->
     <article class="panel surface-card">
       <div class="panel-top">
         <div>
-          <h2>Runtimes de Java y Ligereza</h2>
+          <h2>Java y comportamiento</h2>
           <p class="panel-hint">
-            Amora detecta instalaciones locales de OpenJDK, Temurin o GraalVM sin duplicar descargas innecesarias.
+            Detecta instalaciones locales de OpenJDK, Temurin y GraalVM.
           </p>
         </div>
         <button id="btn-rescan-java" type="button" class="btn-secondary" onclick={onRescanJava}>
-          Reescanear Java
+          Reescanear
         </button>
       </div>
 
@@ -294,7 +291,7 @@
           min="2"
           max="24"
           step="2"
-          style="width:140px;"
+          class="dl-range"
           value={settings.concurrentDownloads}
           onchange={(e) =>
             updateField("concurrentDownloads", Number((e.currentTarget as HTMLInputElement).value))}
@@ -306,13 +303,13 @@
     <article class="panel surface-card">
       <div class="panel-top">
         <div>
-          <h2>Actualizador Automático</h2>
+          <h2>Actualizador</h2>
           <p class="panel-hint">
             Versión instalada: <strong class="mono">v{updateInfo?.currentVersion ?? "0.2.0"}</strong>
             {#if updateInfo?.updateAvailable}
               · <span class="badge badge-emerald">v{updateInfo.latestVersion} disponible</span>
             {:else if updateInfo}
-              · <span class="badge">Estás al día</span>
+              · <span class="badge">Al día</span>
             {/if}
           </p>
         </div>
@@ -330,8 +327,7 @@
 
           {#if updateInfo?.releaseUrl}
             <a
-              class="btn-secondary"
-              style="display:inline-flex;align-items:center;text-decoration:none;"
+              class="btn-secondary ext-link"
               href={updateInfo.releaseUrl}
               target="_blank"
               rel="noreferrer"
@@ -359,15 +355,15 @@
       {#if updateInfo?.updateAvailable && updateInfo.releaseNotes}
         <div class="flags-preview">
           <span class="flags-title">Notas de v{updateInfo.latestVersion}:</span>
-          <code style="white-space:pre-wrap;font-family:var(--font-sans);">{updateInfo.releaseNotes.slice(0, 600)}</code>
+          <code class="release-notes">{updateInfo.releaseNotes.slice(0, 600)}</code>
         </div>
       {/if}
 
       {#if updateProgress.active}
         <div class="flags-preview">
           <span class="flags-title">{updateProgress.stage} ({updateProgress.percent}%)</span>
-          <div style="height:6px;border-radius:999px;background:var(--bg-elevated);overflow:hidden;margin-top:6px;">
-            <div style="height:100%;width:{updateProgress.percent}%;background:var(--accent-primary);"></div>
+          <div class="upd-track">
+            <div class="upd-fill" style="transform: scaleX({updateProgress.percent / 100})"></div>
           </div>
         </div>
       {/if}
@@ -619,6 +615,35 @@
     height: 36px;
     padding: 0 16px;
     font-size: 0.84rem;
+  }
+
+  .dl-range {
+    width: 140px;
+  }
+
+  .ext-link {
+    text-decoration: none;
+  }
+
+  .release-notes {
+    white-space: pre-wrap;
+    font-family: var(--font-sans);
+  }
+
+  .upd-track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--bg-elevated);
+    overflow: hidden;
+    margin-top: 6px;
+  }
+
+  .upd-fill {
+    width: 100%;
+    height: 100%;
+    background: var(--accent-primary);
+    transform-origin: left center;
+    transition: transform 180ms var(--ease-snappy);
   }
 
   @media (max-width: 760px) {

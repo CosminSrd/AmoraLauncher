@@ -167,9 +167,8 @@
     <div class="title-row">
       <div>
         <h1>Mods, Shaders y Texturas</h1>
-        <p class="view-sub">
-          Conectado en directo a <strong>Modrinth API v2</strong> para
-          <span class="mono">{profile.mcVersion}</span> ({profile.loader.toUpperCase()}).
+        <p class="view-sub mono">
+          Modrinth · {profile.mcVersion} · {profile.loader.toUpperCase()}
         </p>
       </div>
 
@@ -213,24 +212,22 @@
     {#if projectType === "mod"}
       <div class="pack-banner surface-card">
         <div class="pack-info">
-          <span class="badge badge-emerald">1-Click FPS Boost</span>
-          <strong>Pack Base Ultraligero</strong>
+          <span class="badge badge-emerald">Pack base</span>
           <span class="pack-desc">
             {profile.loader === "vanilla"
-              ? "Este perfil es Vanilla. Al activar el pack se cambiará a Fabric automáticamente."
-              : "Sodium + Lithium + FerriteCore + EntityCulling + ImmediatelyFast"}
+              ? "Cambia el perfil a Fabric e instala el stack de rendimiento."
+              : "Sodium · Lithium · FerriteCore · EntityCulling · ImmediatelyFast"}
           </span>
         </div>
         <button id="btn-apply-perf-pack" type="button" class="btn-secondary" onclick={applyOptimizationPack}>
-          Activar todo ({CORE_STACK.length})
+          Activar ({CORE_STACK.length})
         </button>
       </div>
     {:else if projectType === "shader"}
       <div class="pack-banner surface-card">
         <div class="pack-info">
           <span class="badge badge-amber">Auto-Iris</span>
-          <strong>Shaders en shaderpacks/</strong>
-          <span class="pack-desc">Al activar un shader en Fabric o NeoForge, Amora añade Iris Shaders automáticamente.</span>
+          <span class="pack-desc">Añade Iris Shaders automáticamente al activar un shader en Fabric o NeoForge.</span>
         </div>
       </div>
     {/if}
@@ -256,8 +253,7 @@
     />
     <select
       id="modrinth-sort-select"
-      class="select-field"
-      style="width:auto;min-width:140px;"
+      class="select-field sort-select"
       aria-label="Ordenar resultados"
       bind:value={sortIndex}
     >
@@ -274,7 +270,7 @@
       aria-pressed={onlyInstalled}
       onclick={() => (onlyInstalled = !onlyInstalled)}
     >
-      {onlyInstalled ? "✓ Solo activos" : "Solo activos"}
+      {onlyInstalled ? "Solo activos" : "Filtrar activos"}
     </button>
     <button id="btn-modrinth-search" type="submit" class="btn-secondary" disabled={loading}>
       {loading ? "Buscando..." : "Buscar"}
@@ -283,15 +279,15 @@
 
   <div class="mods-list">
     {#if errorMsg}
-      <div class="surface-card" style="padding:18px;color:hsl(4,85%,72%);font-size:0.86rem;">
+      <div class="surface-card state-box state-error">
         No se pudo consultar Modrinth: {errorMsg}
       </div>
     {:else if loading && visibleItems.length === 0}
-      <div class="surface-card" style="padding:22px;color:var(--text-muted);font-size:0.86rem;">
+      <div class="surface-card state-box">
         Cargando catálogo de Modrinth...
       </div>
     {:else if visibleItems.length === 0}
-      <div class="surface-card" style="padding:22px;color:var(--text-muted);font-size:0.86rem;">
+      <div class="surface-card state-box">
         {onlyInstalled
           ? "No hay elementos activos que coincidan con esta búsqueda."
           : "No se encontraron resultados para esta búsqueda o versión."}
@@ -319,7 +315,7 @@
               <h3>{mod.title}</h3>
               <span class="mod-author">por {mod.author}</span>
               {#if mod.recommendedCore}
-                <span class="badge badge-emerald">Esencial FPS</span>
+                <span class="badge badge-emerald">Rendimiento</span>
               {/if}
             </div>
             <p class="mod-desc">{mod.description}</p>
@@ -333,14 +329,14 @@
               class={installed ? "btn-installed" : "btn-secondary"}
               onclick={() => toggleItem(mod.slug)}
             >
-              {installed ? "✓ Activo" : "+ Añadir"}
+              {installed ? "Activo" : "Añadir"}
             </button>
           </div>
         </article>
       {/each}
 
       {#if hasMore && !onlyInstalled}
-        <div style="display:flex;justify-content:center;padding:6px 0;">
+        <div class="load-more-wrap">
           <button
             id="btn-modrinth-load-more"
             type="button"
@@ -441,6 +437,33 @@
   .search-bar {
     display: flex;
     gap: 10px;
+  }
+
+  .sort-select {
+    width: auto;
+    min-width: 140px;
+  }
+
+  .active-filter {
+    background: var(--accent-soft);
+    border-color: hsla(152, 56%, 46%, 0.35);
+    color: hsl(152, 65%, 66%);
+  }
+
+  .state-box {
+    padding: 20px;
+    font-size: 0.86rem;
+    color: var(--text-muted);
+  }
+
+  .state-error {
+    color: hsl(4, 85%, 72%);
+  }
+
+  .load-more-wrap {
+    display: flex;
+    justify-content: center;
+    padding: 6px 0;
   }
 
   .mods-list {

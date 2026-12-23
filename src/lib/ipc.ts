@@ -30,7 +30,7 @@ const DEFAULT_STATE: PersistedState = {
   profiles: [
     {
       id: "opt-1.21.4",
-      name: "1.21.4 · Ultra Optimizado",
+      name: "1.21.4 · Fabric",
       mcVersion: "1.21.4",
       loader: "fabric",
       loaderVersion: null,
@@ -45,11 +45,11 @@ const DEFAULT_STATE: PersistedState = {
       ],
       installedShaders: [],
       installedResourcepacks: [],
-      lastPlayed: "Listo para jugar",
+      lastPlayed: "Lista para jugar",
     },
     {
       id: "mods-1.20.1",
-      name: "1.20.1 · Modpack Ligero",
+      name: "1.20.1 · NeoForge",
       mcVersion: "1.20.1",
       loader: "neoforge",
       loaderVersion: null,

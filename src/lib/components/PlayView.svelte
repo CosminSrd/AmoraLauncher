@@ -87,7 +87,10 @@
   };
 
   function isDefaultProfileName(name: string, mcVersion: string, loader: Modloader): boolean {
-    return name === `${mcVersion} · ${loaderLabels[loader]} Optimizado`;
+    return (
+      name === `${mcVersion} · ${loaderLabels[loader]}` ||
+      name === `${mcVersion} · ${loaderLabels[loader]} Optimizado`
+    );
   }
 
   function handleQuickVersionChange(newVersion: string) {
@@ -96,7 +99,7 @@
       activeProfile.mcVersion,
       activeProfile.loader,
     )
-      ? `${newVersion} · ${loaderLabels[activeProfile.loader]} Optimizado`
+      ? `${newVersion} · ${loaderLabels[activeProfile.loader]}`
       : activeProfile.name;
     onSaveProfile(
       {
@@ -114,7 +117,7 @@
       activeProfile.mcVersion,
       activeProfile.loader,
     )
-      ? `${activeProfile.mcVersion} · ${loaderLabels[newLoader]} Optimizado`
+      ? `${activeProfile.mcVersion} · ${loaderLabels[newLoader]}`
       : activeProfile.name;
     onSaveProfile(
       {
@@ -129,8 +132,7 @@
 
   function handleCreateProfile(e: SubmitEvent) {
     e.preventDefault();
-    const cleanName =
-      draftName.trim() || `${draftVersion} · ${loaderLabels[draftLoader]} Optimizado`;
+    const cleanName = draftName.trim() || `${draftVersion} · ${loaderLabels[draftLoader]}`;
     const newProfile: LauncherProfile = {
       id: `prof-${Date.now().toString(36)}`,
       name: cleanName,
@@ -158,7 +160,7 @@
     <div class="crash-banner surface-card" role="alert">
       <div class="crash-head">
         <div>
-          <span class="crash-tag">Analizador de Crashes · Código {crashReport.exitCode}</span>
+          <span class="crash-tag">Crash · Código {crashReport.exitCode}</span>
           <h3>{crashReport.title}</h3>
         </div>
         <div class="crash-actions">
@@ -171,20 +173,22 @@
         </div>
       </div>
       <p class="crash-summary">{crashReport.summary}</p>
-      <p class="crash-tip"><strong>Solución recomendada:</strong> {crashReport.suggestion}</p>
+      <p class="crash-tip"><strong>Sugerencia:</strong> {crashReport.suggestion}</p>
       {#if crashReport.suspectLine}
         <code class="crash-line mono">{crashReport.suspectLine}</code>
       {/if}
       {#if crashReport.reportFile}
-        <p class="crash-tip mono" style="font-size:0.74rem;opacity:0.8;">Reporte: {crashReport.reportFile}</p>
+        <p class="crash-file mono">Reporte: {crashReport.reportFile}</p>
       {/if}
     </div>
   {/if}
-  <!-- Hero Showcase -->
+
+  <!-- Active instance header -->
   <div class="hero-card">
     <img
       src="/assets/hero-banner.jpg"
-      alt="Paisaje nocturno de Minecraft en AmoraLauncher"
+      alt=""
+      aria-hidden="true"
       class="hero-bg"
     />
     <div class="hero-vignette"></div>
@@ -195,27 +199,27 @@
           {optLabels[activeProfile.optimization]}
         </span>
         <span class="badge mono">
-          Java {launchPreview?.requiredJavaMajor ?? 21} · {(allocatedRamMb / 1024).toFixed(1)} GB RAM
+          Java {launchPreview?.requiredJavaMajor ?? 21} · {(allocatedRamMb / 1024).toFixed(1)} GB
         </span>
         {#if activeProfile.installedMods.length > 0}
           <button type="button" class="badge mod-pill" onclick={onOpenMods}>
-            {activeProfile.installedMods.length} mods optimizados →
+            {activeProfile.installedMods.length} mods
           </button>
         {/if}
       </div>
 
-      <h1>Juega ligero, siempre al máximo de FPS</h1>
-      <p class="hero-lead">
-        Elige cualquier versión de Minecraft y Amora ajustará automáticamente el recolector de memoria JVM y el stack ligero de rendimiento sin consumir recursos en segundo plano.
+      <h1>{activeProfile.name}</h1>
+      <p class="hero-lead mono">
+        {loaderLabels[activeProfile.loader]} · {activeProfile.mcVersion}{#if activeProfile.lastPlayed} · {activeProfile.lastPlayed}{/if}
       </p>
     </div>
   </div>
 
-  <!-- Profiles Strip -->
+  <!-- Instances -->
   <div class="profiles-section">
     <div class="section-header">
-      <h2>Tus Instancias Optimizadas</h2>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <h2>Instancias</h2>
+      <div class="header-btns">
         <button
           id="btn-open-instance-dir"
           type="button"
@@ -251,7 +255,7 @@
           class="btn-secondary"
           onclick={() => (showCreator = !showCreator)}
         >
-          {showCreator ? "Cancelar" : "+ Nueva Instancia"}
+          {showCreator ? "Cancelar" : "+ Nueva"}
         </button>
       </div>
     </div>
@@ -260,18 +264,18 @@
       <form class="creator-card surface-card" onsubmit={handleCreateProfile}>
         <div class="creator-grid">
           <div>
-            <label class="field-label" for="new-prof-name">Nombre del perfil</label>
+            <label class="field-label" for="new-prof-name">Nombre</label>
             <input
               id="new-prof-name"
               class="input-field"
               type="text"
-              placeholder="Ej: Survival 1.21.4 Amigos"
+              placeholder="Ej: Survival 1.21.4"
               bind:value={draftName}
             />
           </div>
 
           <div>
-            <label class="field-label" for="new-prof-version">Versión Minecraft</label>
+            <label class="field-label" for="new-prof-version">Versión</label>
             <select id="new-prof-version" class="select-field mono" bind:value={draftVersion}>
               {#each versions as v (v.id)}
                 <option value={v.id}>{v.id} (Java {v.recommendedJava})</option>
@@ -282,19 +286,19 @@
           <div>
             <label class="field-label" for="new-prof-loader">Modloader</label>
             <select id="new-prof-loader" class="select-field" bind:value={draftLoader}>
-              <option value="fabric">Fabric (Recomendado FPS)</option>
+              <option value="fabric">Fabric</option>
               <option value="neoforge">NeoForge</option>
               <option value="forge">Forge</option>
-              <option value="vanilla">Vanilla Puro</option>
+              <option value="vanilla">Vanilla</option>
             </select>
           </div>
 
           <div>
-            <label class="field-label" for="new-prof-opt">Perfil de Recursos</label>
+            <label class="field-label" for="new-prof-opt">Perfil JVM</label>
             <select id="new-prof-opt" class="select-field" bind:value={draftOpt}>
-              <option value="turbo">Turbo ZGC (Máximos FPS)</option>
+              <option value="turbo">Turbo ZGC</option>
               <option value="balanced">Equilibrado</option>
-              <option value="low_resource">Low-RAM (PCs 4–8 GB)</option>
+              <option value="low_resource">Low-RAM</option>
             </select>
           </div>
         </div>
@@ -302,13 +306,13 @@
         <div class="creator-actions">
           <span class="creator-note">
             {#if draftLoader !== "vanilla"}
-              Incluye automáticamente Sodium, Lithium, FerriteCore y EntityCulling.
+              Incluye Sodium, Lithium, FerriteCore y EntityCulling.
             {:else}
-              Ejecución limpia con flags JVM optimizados.
+              Vanilla con flags JVM.
             {/if}
           </span>
           <button id="btn-create-profile-submit" type="submit" class="btn-primary btn-sm">
-            Crear Perfil
+            Crear
           </button>
         </div>
       </form>
@@ -337,8 +341,8 @@
             <span>·</span>
             <span>
               {prof.installedMods.length > 0
-                ? `${prof.installedMods.length} mods activos`
-                : "Sin mods externos"}
+                ? `${prof.installedMods.length} mods`
+                : "Sin mods"}
             </span>
           </div>
         </button>
@@ -346,17 +350,17 @@
     </div>
   </div>
 
-  <!-- Bottom Action Launch Bar -->
+  <!-- Launch Bar -->
   <footer class="launch-dock surface-card">
     {#if progress.active}
       <div class="progress-track" aria-hidden="true">
-        <div class="progress-fill" style="width: {progress.percent}%"></div>
+        <div class="progress-fill" style="transform: scaleX({progress.percent / 100})"></div>
       </div>
     {/if}
 
     <div class="dock-selectors">
       <div class="dock-field">
-        <label for="quick-version-select">Versión activa</label>
+        <label for="quick-version-select">Versión</label>
         <select
           id="quick-version-select"
           class="select-field mono"
@@ -379,7 +383,7 @@
           onchange={(e) =>
             handleQuickLoaderChange((e.currentTarget as HTMLSelectElement).value as Modloader)}
         >
-          <option value="fabric">Fabric (Optimizado)</option>
+          <option value="fabric">Fabric</option>
           <option value="vanilla">Vanilla</option>
           <option value="neoforge">NeoForge</option>
           <option value="forge">Forge</option>
@@ -394,7 +398,7 @@
       {:else}
         <span class="ready-title">{activeProfile.name}</span>
         <span class="ready-sub mono">
-          {launchPreview?.jvmArgs.slice(0, 2).join(" ") ?? `-Xmx${allocatedRamMb}M`} · Listo
+          {launchPreview?.jvmArgs.slice(0, 2).join(" ") ?? `-Xmx${allocatedRamMb}M`}
         </span>
       {/if}
     </div>
@@ -403,8 +407,7 @@
       <button
         id="btn-kill-minecraft"
         type="button"
-        class="btn-secondary launch-cta"
-        style="border-color:hsla(4,78%,58%,0.55);color:hsl(4,88%,78%);"
+        class="btn-secondary launch-cta btn-kill"
         onclick={onKillGame}
       >
         <span>DETENER</span>
@@ -498,16 +501,31 @@
     word-break: break-word;
   }
 
+  .crash-file {
+    font-size: 0.74rem;
+    color: var(--text-muted);
+  }
+
+  .header-btns {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .btn-kill {
+    border-color: hsla(4, 78%, 58%, 0.55);
+    color: hsl(4, 88%, 78%);
+  }
+
   .hero-card {
     position: relative;
-    min-height: 238px;
+    min-height: 168px;
     border-radius: var(--radius-lg);
     overflow: hidden;
     border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow-panel);
     display: flex;
     align-items: flex-end;
-    padding: 26px 28px;
+    padding: 22px 26px;
     flex-shrink: 0;
   }
 
@@ -519,11 +537,6 @@
     object-fit: cover;
     object-position: center 42%;
     z-index: 0;
-    transition: transform 6s ease;
-  }
-
-  .hero-card:hover .hero-bg {
-    transform: scale(1.02);
   }
 
   .hero-vignette {
@@ -717,9 +730,11 @@
   }
 
   .progress-fill {
+    width: 100%;
     height: 100%;
     background: var(--accent-primary);
-    transition: width 220ms ease;
+    transform-origin: left center;
+    transition: transform 220ms var(--ease-snappy);
   }
 
   .dock-selectors {

@@ -59,7 +59,7 @@
     <img src="/assets/amora-logo.jpg" alt="Logo de AmoraLauncher" class="brand-logo" />
     <div class="brand-copy">
       <span class="brand-name">Amora</span>
-      <span class="brand-sub mono">v{updateInfo?.currentVersion ?? "0.2.0"} · Rust</span>
+      <span class="brand-sub mono">v{updateInfo?.currentVersion ?? "0.2.0"}</span>
     </div>
   </div>
 
@@ -123,7 +123,7 @@
         </div>
         {#if updateProgress.active}
           <div class="update-bar-bg">
-            <div class="update-bar-fill" style="width: {updateProgress.percent}%"></div>
+            <div class="update-bar-fill" style="transform: scaleX({updateProgress.percent / 100})"></div>
           </div>
           <span class="update-stage">{updateProgress.stage}</span>
         {:else}
@@ -142,8 +142,8 @@
     {#if telemetry}
       <div class="footprint-pill" title="Consumo actual del proceso AmoraLauncher">
         <span class="status-dot"></span>
-        <span class="mono">{telemetry.launcherRamMb} MB RAM</span>
-        <span class="footprint-label">Launcher</span>
+        <span class="mono">{telemetry.launcherRamMb} MB</span>
+        <span class="footprint-label">RAM</span>
       </div>
     {/if}
 
@@ -152,7 +152,7 @@
       type="button"
       class="account-card"
       onclick={onOpenAccount}
-      title="Cambiar cuenta Offline o Microsoft"
+      title="Cambiar cuenta"
     >
       {#if !avatarFailed}
         <img
@@ -167,7 +167,7 @@
       <div class="account-meta">
         <span class="account-name">{account.username}</span>
         <span class="account-kind">
-          {account.kind === "microsoft" ? "Microsoft Oficial" : "Modo Offline"}
+          {account.kind === "microsoft" ? "Microsoft" : "Offline"}
         </span>
       </div>
       <svg class="chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -323,9 +323,11 @@
   }
 
   .update-bar-fill {
+    width: 100%;
     height: 100%;
     background: var(--accent-primary);
-    transition: width 160ms ease;
+    transform-origin: left center;
+    transition: transform 180ms var(--ease-snappy);
   }
 
   .update-stage {
@@ -357,13 +359,6 @@
     border: 1px solid var(--border-subtle);
     font-size: 0.74rem;
     color: var(--text-secondary);
-  }
-
-  .status-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--accent-primary);
   }
 
   .footprint-label {

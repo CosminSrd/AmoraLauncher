@@ -23,8 +23,8 @@ pub async fn fetch_minecraft_versions(
 ) -> Vec<McVersionEntry> {
     let url = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 
-    if let Ok(resp) = client.get(url).send().await {
-        if let Ok(manifest) = resp.json::<MojangManifest>().await {
+    if let Ok(resp) = client.get(url).send().await
+        && let Ok(manifest) = resp.json::<MojangManifest>().await {
             let mut result = Vec::new();
             for v in manifest.versions {
                 if !include_snapshots && v.version_type != "release" {
@@ -47,7 +47,6 @@ pub async fn fetch_minecraft_versions(
                 return result;
             }
         }
-    }
 
     fallback_versions()
 }
@@ -129,11 +128,10 @@ pub async fn search_modrinth_projects(
         vec![format!("project_type:{}", ptype)],
         vec![format!("versions:{}", mc_version)],
     ];
-    if ptype == "mod" {
-        if let Some(loader_slug) = loader.as_modrinth_loader() {
+    if ptype == "mod"
+        && let Some(loader_slug) = loader.as_modrinth_loader() {
             facet_groups.push(vec![format!("categories:{}", loader_slug)]);
         }
-    }
     let facets = serde_json::to_string(&facet_groups).unwrap_or_else(|_| "[]".to_string());
 
     let req = client
@@ -146,9 +144,9 @@ pub async fn search_modrinth_projects(
             ("limit", "18"),
         ]);
 
-    if let Ok(resp) = req.send().await {
-        if resp.status().is_success() {
-            if let Ok(parsed) = resp.json::<ModrinthSearchResponse>().await {
+    if let Ok(resp) = req.send().await
+        && resp.status().is_success()
+            && let Ok(parsed) = resp.json::<ModrinthSearchResponse>().await {
                 return parsed
                     .hits
                     .into_iter()
@@ -169,8 +167,6 @@ pub async fn search_modrinth_projects(
                     })
                     .collect();
             }
-        }
-    }
 
     match ptype {
         "shader" => fallback_shaders(),
@@ -209,7 +205,7 @@ pub fn fallback_shaders() -> Vec<ModrinthMod> {
             project_id: "izsIPI7a".into(),
             slug: "makeup-ultra-fast-shaders".into(),
             title: "MakeUp - Ultra Fast".into(),
-            description: "Shaders ultraligeros diseñados específicamente para mantener altos FPS en PCs modestos.".into(),
+            description: "Shaders ligeros orientados a mantener altos FPS en equipos modestos.".into(),
             downloads: 18_100_000,
             icon_url: None,
             categories: vec!["iris".into(), "optifine".into()],
@@ -255,7 +251,7 @@ pub fn fallback_optimization_mods() -> Vec<ModrinthMod> {
             project_id: "AANobbMI".into(),
             slug: "sodium".into(),
             title: "Sodium".into(),
-            description: "Motor de renderizado moderno para Minecraft que duplica o triplica los FPS reduciendo micro-cortes.".into(),
+            description: "Motor de renderizado moderno para Minecraft que mejora los FPS y reduce micro-cortes.".into(),
             downloads: 48_500_000,
             icon_url: None,
             categories: vec!["optimization".into(), "fabric".into(), "neoforge".into()],
@@ -267,7 +263,7 @@ pub fn fallback_optimization_mods() -> Vec<ModrinthMod> {
             project_id: "gvQqBUqZ".into(),
             slug: "lithium".into(),
             title: "Lithium".into(),
-            description: "Optimización profunda de físicas, IA de mobs y ticks de mundo sin alterar mecánicas vanilla.".into(),
+            description: "Optimización de físicas, IA de mobs y ticks sin alterar mecánicas vanilla.".into(),
             downloads: 36_200_000,
             icon_url: None,
             categories: vec!["optimization".into(), "fabric".into(), "neoforge".into()],
@@ -279,7 +275,7 @@ pub fn fallback_optimization_mods() -> Vec<ModrinthMod> {
             project_id: "uXXizFIs".into(),
             slug: "ferrite-core".into(),
             title: "FerriteCore".into(),
-            description: "Reduce drásticamente el consumo de memoria RAM de modelos de bloques y estados (~45% menos RAM).".into(),
+            description: "Reduce el consumo de memoria RAM en modelos de bloques y estados.".into(),
             downloads: 41_900_000,
             icon_url: None,
             categories: vec!["optimization".into(), "fabric".into(), "forge".into(), "neoforge".into()],
@@ -291,7 +287,7 @@ pub fn fallback_optimization_mods() -> Vec<ModrinthMod> {
             project_id: "5ZwdcRci".into(),
             slug: "immediatelyfast".into(),
             title: "ImmediatelyFast".into(),
-            description: "Acelera todo el renderizado en modo inmediato del cliente (entidades, HUD, textos y partículas).".into(),
+            description: "Acelera el renderizado en modo inmediato (entidades, HUD, textos y partículas).".into(),
             downloads: 22_400_000,
             icon_url: None,
             categories: vec!["optimization".into(), "fabric".into(), "neoforge".into()],
@@ -303,7 +299,7 @@ pub fn fallback_optimization_mods() -> Vec<ModrinthMod> {
             project_id: "NNAgCjsB".into(),
             slug: "entityculling".into(),
             title: "EntityCulling".into(),
-            description: "Usa raytracing asíncrono para no renderizar entidades ni cofres ocultos detrás de paredes.".into(),
+            description: "Evita renderizar entidades y bloques ocultos detrás de paredes.".into(),
             downloads: 31_800_000,
             icon_url: None,
             categories: vec!["optimization".into(), "fabric".into(), "forge".into(), "neoforge".into()],
@@ -315,7 +311,7 @@ pub fn fallback_optimization_mods() -> Vec<ModrinthMod> {
             project_id: "YL57xq9U".into(),
             slug: "iris".into(),
             title: "Iris Shaders".into(),
-            description: "Soporte moderno y ultraligero de shaders compatible directamente con Sodium.".into(),
+            description: "Soporte moderno de shaders compatible con Sodium.".into(),
             downloads: 38_100_000,
             icon_url: None,
             categories: vec!["iris".into(), "shaders".into(), "optimization".into()],

@@ -46,7 +46,7 @@ impl Default for PersistedState {
         let profiles = vec![
             LauncherProfile {
                 id: "opt-1.21.4".into(),
-                name: "1.21.4 · Ultra Optimizado".into(),
+                name: "1.21.4 · Fabric".into(),
                 mc_version: "1.21.4".into(),
                 loader: Modloader::Fabric,
                 loader_version: None,
@@ -61,11 +61,11 @@ impl Default for PersistedState {
                 ],
                 installed_shaders: vec![],
                 installed_resourcepacks: vec![],
-                last_played: Some("Listo para jugar".into()),
+                last_played: Some("Lista para jugar".into()),
             },
             LauncherProfile {
                 id: "mods-1.20.1".into(),
-                name: "1.20.1 · Modpack Ligero".into(),
+                name: "1.20.1 · Fabric".into(),
                 mc_version: "1.20.1".into(),
                 loader: Modloader::Fabric,
                 loader_version: None,
@@ -531,15 +531,14 @@ pub async fn run_launch_pipeline(
                 handle.abort();
             }
 
-            if prepared.hide_on_launch {
-                if let Some(win) = app.get_webview_window("main") {
+            if prepared.hide_on_launch
+                && let Some(win) = app.get_webview_window("main") {
                     let _ = win.show();
                     let _ = win.unminimize();
                     let _ = win.set_always_on_top(true);
                     let _ = win.set_focus();
                     let _ = win.set_always_on_top(false);
                 }
-            }
 
             emit_progress(&app, "Listo", 0, false);
 

@@ -260,8 +260,8 @@ pub async fn apply_self_update(
     );
 
     // Strategy A: Fast zero-popup atomic swap when current directory is writable (Portable & %LOCALAPPDATA% NSIS)
-    if can_write_alongside(&current_exe) {
-        if let Some(ref portable_url) = info.portable_url {
+    if can_write_alongside(&current_exe)
+        && let Some(ref portable_url) = info.portable_url {
             let staged_new = current_exe.with_extension("new.exe");
             let backup_old = current_exe.with_extension("old.exe");
 
@@ -296,7 +296,6 @@ pub async fn apply_self_update(
             app.exit(0);
             return Ok(());
         }
-    }
 
     // Strategy B: Protected directory (e.g. C:\Program Files) -> download and run Setup installer
     if let Some(ref setup_url) = info.setup_url {

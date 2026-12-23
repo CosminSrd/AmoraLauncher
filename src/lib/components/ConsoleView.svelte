@@ -71,18 +71,16 @@
 <section class="console-screen">
   <header class="console-header">
     <div>
-      <h1>Consola de Diagnóstico en Vivo</h1>
-      <p class="view-sub">
-        Salida en tiempo real del proceso JVM y preflight del pipeline en Rust.
-      </p>
+      <h1>Consola</h1>
+      <p class="view-sub">Salida de JVM y pipeline de lanzamiento.</p>
     </div>
 
     <div class="header-actions">
       <button id="btn-copy-logs" type="button" class="btn-secondary" onclick={copyLogs} disabled={filteredLogs.length === 0}>
-        {copiedLogs ? "✓ Logs copiados" : "Copiar logs"}
+        {copiedLogs ? "Logs copiados" : "Copiar logs"}
       </button>
       <button id="btn-copy-jvm-cmd" type="button" class="btn-secondary" onclick={copyCommand}>
-        {copied ? "✓ Comando copiado" : "Copiar comando JVM"}
+        {copied ? "Comando copiado" : "Copiar comando JVM"}
       </button>
       <button id="btn-clear-console" type="button" class="btn-secondary" onclick={onClearLogs}>
         Limpiar

@@ -247,11 +247,10 @@ async fn fetch_or_load_vanilla_json(
         .join(mc_version)
         .join(format!("{}.json", mc_version));
 
-    if let Ok(cached_raw) = tokio::fs::read_to_string(&json_path).await {
-        if let Ok(parsed) = serde_json::from_str::<MojangVersionJson>(&cached_raw) {
+    if let Ok(cached_raw) = tokio::fs::read_to_string(&json_path).await
+        && let Ok(parsed) = serde_json::from_str::<MojangVersionJson>(&cached_raw) {
             return Ok(parsed);
         }
-    }
 
     let manifest: ManifestRoot = client
         .get("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")
@@ -325,11 +324,10 @@ async fn fetch_or_load_fabric_json(
         .join(format!("{}-fabric-{}", mc_version, loader_ver))
         .join("profile.json");
 
-    if let Ok(raw) = tokio::fs::read_to_string(&cache_path).await {
-        if let Ok(parsed) = serde_json::from_str::<LoaderOverlayJson>(&raw) {
+    if let Ok(raw) = tokio::fs::read_to_string(&cache_path).await
+        && let Ok(parsed) = serde_json::from_str::<LoaderOverlayJson>(&raw) {
             return Ok(parsed);
         }
-    }
 
     let profile_url = format!(
         "https://meta.fabricmc.net/v2/versions/loader/{}/{}/profile/json",
@@ -473,11 +471,10 @@ where
         .join(&version_id)
         .join(format!("{}.json", version_id));
 
-    if let Ok(raw) = tokio::fs::read_to_string(&version_json_path).await {
-        if let Ok(parsed) = serde_json::from_str::<LoaderOverlayJson>(&raw) {
+    if let Ok(raw) = tokio::fs::read_to_string(&version_json_path).await
+        && let Ok(parsed) = serde_json::from_str::<LoaderOverlayJson>(&raw) {
             return Ok(parsed);
         }
-    }
 
     // Ensure minimal launcher_profiles.json exists so official Forge/NeoForge installers accept data_dir
     let profiles_json = data_dir.join("launcher_profiles.json");
@@ -645,14 +642,13 @@ struct ManagedFilesManifest {
 async fn sync_managed_dir(dir: &Path, previous: &[String], active: &[String]) {
     let active_set: HashSet<String> = active.iter().map(|s| s.to_ascii_lowercase()).collect();
     for old in previous {
-        if !active_set.contains(&old.to_ascii_lowercase()) {
-            if let Some(safe) = sanitize_filename(old) {
+        if !active_set.contains(&old.to_ascii_lowercase())
+            && let Some(safe) = sanitize_filename(old) {
                 let target = dir.join(safe);
                 if target.is_file() {
                     let _ = tokio::fs::remove_file(target).await;
                 }
             }
-        }
     }
 }
 
@@ -712,18 +708,16 @@ async fn collect_modrinth_downloads(
         };
 
         for dep in best.dependencies {
-            if dep.dependency_type == "required" {
-                if let Some(pid) = dep.project_id {
-                    if !visited.contains(&pid.to_ascii_lowercase()) {
+            if dep.dependency_type == "required"
+                && let Some(pid) = dep.project_id
+                    && !visited.contains(&pid.to_ascii_lowercase()) {
                         queue.push(pid);
                     }
-                }
-            }
         }
 
-        if let Some(file) = best.files.iter().find(|f| f.primary).or_else(|| best.files.first()) {
-            if let Some(safe_name) = sanitize_filename(&file.filename) {
-                if seen_filenames.insert(safe_name.to_ascii_lowercase()) {
+        if let Some(file) = best.files.iter().find(|f| f.primary).or_else(|| best.files.first())
+            && let Some(safe_name) = sanitize_filename(&file.filename)
+                && seen_filenames.insert(safe_name.to_ascii_lowercase()) {
                     active_files.push(safe_name.clone());
                     downloads.push(DownloadItem {
                         url: file.url.clone(),
@@ -733,8 +727,6 @@ async fn collect_modrinth_downloads(
                         expected_size: file.size,
                     });
                 }
-            }
-        }
     }
 
     (downloads, active_files)
@@ -785,10 +777,10 @@ async fn collect_modrinth_pack_downloads(
             None
         };
 
-        if let Some(ver) = best {
-            if let Some(file) = ver.files.iter().find(|f| f.primary).or_else(|| ver.files.first()) {
-                if let Some(safe_name) = sanitize_filename(&file.filename) {
-                    if seen_filenames.insert(safe_name.to_ascii_lowercase()) {
+        if let Some(ver) = best
+            && let Some(file) = ver.files.iter().find(|f| f.primary).or_else(|| ver.files.first())
+                && let Some(safe_name) = sanitize_filename(&file.filename)
+                    && seen_filenames.insert(safe_name.to_ascii_lowercase()) {
                         active_files.push(safe_name.clone());
                         downloads.push(DownloadItem {
                             url: file.url.clone(),
@@ -798,9 +790,6 @@ async fn collect_modrinth_pack_downloads(
                             expected_size: file.size,
                         });
                     }
-                }
-            }
-        }
     }
 
     (downloads, active_files)
@@ -981,8 +970,8 @@ where
                 continue;
             }
 
-            if let Some(ref dl) = lib.downloads {
-                if let Some(ref artifact) = dl.artifact {
+            if let Some(ref dl) = lib.downloads
+                && let Some(ref artifact) = dl.artifact {
                     let rel = artifact
                         .path
                         .clone()
@@ -1004,7 +993,6 @@ where
                     }
                     continue;
                 }
-            }
 
             if let Some(rel) = maven_coord_to_relpath(&lib.name) {
                 let base = lib
@@ -1036,8 +1024,8 @@ where
         let dedup_key = maven_dedup_key(&lib.name);
 
         if let Some(ref dl) = lib.downloads {
-            if let Some(ref artifact) = dl.artifact {
-                if seen_coords.insert(dedup_key) {
+            if let Some(ref artifact) = dl.artifact
+                && seen_coords.insert(dedup_key) {
                     let rel = artifact
                         .path
                         .clone()
@@ -1055,11 +1043,10 @@ where
                         classpath_entries.push(dest);
                     }
                 }
-            }
 
             // Legacy 1.8 - 1.18 classifier natives
-            if let (Some(natives_map), Some(classifiers)) = (&lib.natives, &dl.classifiers) {
-                if let Some(classifier_tpl) = natives_map.get(host_os) {
+            if let (Some(natives_map), Some(classifiers)) = (&lib.natives, &dl.classifiers)
+                && let Some(classifier_tpl) = natives_map.get(host_os) {
                     let arch_bits = if cfg!(target_pointer_width = "64") {
                         "64"
                     } else {
@@ -1082,9 +1069,8 @@ where
                         legacy_native_jars.push(dest);
                     }
                 }
-            }
-        } else if seen_coords.insert(dedup_key) {
-            if let Some(rel) = maven_coord_to_relpath(&lib.name) {
+        } else if seen_coords.insert(dedup_key)
+            && let Some(rel) = maven_coord_to_relpath(&lib.name) {
                 let base = lib
                     .url
                     .as_deref()
@@ -1100,7 +1086,6 @@ where
                 });
                 classpath_entries.push(dest);
             }
-        }
     }
 
     // Client JAR
@@ -1210,8 +1195,8 @@ where
         usize::from(settings.concurrent_downloads),
         cancel_flag,
         move |done, total, mb_s| {
-            if total > 0 {
-                let pct = 38 + ((done * 50) / total).min(50) as u8;
+            if let Some(ratio) = (done * 50).checked_div(total) {
+                let pct = 38 + ratio.min(50) as u8;
                 let msg = if mb_s >= 0.05 {
                     format!(
                         "Descargando recursos ({}/{} · {:.1} MB/s)...",
@@ -1318,17 +1303,16 @@ where
         full_args.push(classpath_str);
     }
 
-    if let Some(ref loader_json) = maybe_loader {
-        if let Some(ref loader_args) = loader_json.arguments {
+    if let Some(ref loader_json) = maybe_loader
+        && let Some(ref loader_args) = loader_json.arguments {
             full_args.extend(expand_argument_values(&loader_args.jvm, &vars));
         }
-    }
 
     full_args.push(main_class);
 
     if let Some(ref args_block) = vanilla.arguments {
         full_args.extend(expand_argument_values(&args_block.game, &vars));
-    } else if let Some(ref loader_mc_args) = maybe_loader
+    } else if let Some(loader_mc_args) = maybe_loader
         .as_ref()
         .and_then(|l| l.minecraft_arguments.as_ref())
     {
@@ -1341,11 +1325,10 @@ where
         }
     }
 
-    if let Some(ref loader_json) = maybe_loader {
-        if let Some(ref loader_args) = loader_json.arguments {
+    if let Some(ref loader_json) = maybe_loader
+        && let Some(ref loader_args) = loader_json.arguments {
             full_args.extend(expand_argument_values(&loader_args.game, &vars));
         }
-    }
 
     Ok(PreparedLaunch {
         java_bin,

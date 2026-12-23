@@ -164,13 +164,13 @@
             onerror={() => (avatarFailed = true)}
           />
         {:else}
-          <div class="skin-preview mono" style="display:grid;place-items:center;font-weight:700;">
+          <div class="skin-preview skin-fallback mono">
             {(nickInput.trim() || account.username).slice(0, 2).toUpperCase()}
           </div>
         {/if}
         <div>
-          <h2 id="account-modal-title">Cuenta de Jugador</h2>
-          <p class="subtitle">Alterna entre Nick Offline libre o sesión oficial Microsoft / Xbox Live.</p>
+          <h2 id="account-modal-title">Cuentas</h2>
+          <p class="subtitle">Cuentas Offline y Microsoft.</p>
         </div>
       </div>
       <button
@@ -186,7 +186,7 @@
 
     {#if accounts.length > 0}
       <div class="saved-accounts">
-        <span class="uuid-label">Cuentas guardadas ({accounts.length})</span>
+        <span class="uuid-label">Guardadas ({accounts.length})</span>
         <div class="saved-accounts-list">
           {#each accounts as acc (acc.id)}
             {@const isCurrent = acc.id === account.id}
@@ -199,19 +199,18 @@
                 }}
                 disabled={polling}
               >
-                <span class="mono" style="font-weight:600;">{acc.username}</span>
+                <span class="mono acc-user">{acc.username}</span>
                 <span class="badge" class:badge-emerald={acc.kind === "microsoft"}>
                   {acc.kind === "microsoft" ? "MSA" : "Offline"}
                 </span>
                 {#if isCurrent}
-                  <span class="uuid-label" style="color:hsl(152,65%,64%);">Activa</span>
+                  <span class="uuid-label acc-active">Activa</span>
                 {/if}
               </button>
               {#if accounts.length > 1}
                 <button
                   type="button"
-                  class="close-btn"
-                  style="width:24px;height:24px;font-size:0.72rem;"
+                  class="close-btn acc-del"
                   title="Eliminar cuenta"
                   disabled={polling}
                   onclick={() => onRemoveAccount(acc.id)}
@@ -238,7 +237,7 @@
           errorMsg = "";
         }}
       >
-        Modo Offline (Nick libre)
+        Offline
       </button>
       <button
         id="tab-auth-microsoft"
@@ -252,13 +251,13 @@
           errorMsg = "";
         }}
       >
-        Microsoft / Xbox Oficial
+        Microsoft
       </button>
     </div>
 
     {#if mode === "offline"}
       <form class="form-body" onsubmit={handleSaveOffline}>
-        <label class="field-label" for="offline-nick-input">Nombre en el juego (3–16 caracteres)</label>
+        <label class="field-label" for="offline-nick-input">Nombre (3–16 caracteres)</label>
         <input
           id="offline-nick-input"
           class="input-field mono"
@@ -271,8 +270,8 @@
         <div class="uuid-preview">
           <span class="uuid-label">
             {nickInput.trim() === account.username
-              ? "UUID Offline guardado (RFC 4122 v3):"
-              : "Vista previa de UUID (se genera en Rust al guardar):"}
+              ? "UUID actual:"
+              : "UUID previo (calculado al guardar):"}
           </span>
           <code class="mono">{previewUuid}</code>
         </div>
@@ -284,7 +283,7 @@
         <div class="modal-actions">
           <button type="button" class="btn-secondary" onclick={() => void handleClose()}>Cancelar</button>
           <button id="btn-save-offline-nick" type="submit" class="btn-primary" disabled={saving}>
-            {saving ? "Guardando..." : "Guardar Nick"}
+            {saving ? "Guardando..." : "Guardar"}
           </button>
         </div>
       </form>
@@ -292,11 +291,11 @@
       <div class="form-body">
         {#if !devicePrompt}
           <p class="ms-explainer">
-            Flujo oficial completo <strong>OAuth 2.0 Device Code → Xbox Live → XSTS → Minecraft Services</strong> con renovación automática silenciosa.
+            Inicio de sesión con <strong>OAuth 2.0 Device Code</strong> y renovación automática.
           </p>
 
           <label class="field-label" for="ms-client-id-input">
-            Azure App Client ID (opcional si ya tienes AMORA_MS_CLIENT_ID)
+            Azure Client ID (opcional si existe AMORA_MS_CLIENT_ID)
           </label>
           <input
             id="ms-client-id-input"
@@ -406,6 +405,26 @@
     image-rendering: pixelated;
     background: var(--bg-canvas);
     flex-shrink: 0;
+  }
+
+  .skin-fallback {
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+  }
+
+  .acc-user {
+    font-weight: 600;
+  }
+
+  .acc-active {
+    color: hsl(152, 65%, 64%);
+  }
+
+  .acc-del {
+    width: 24px;
+    height: 24px;
+    font-size: 0.72rem;
   }
 
   h2 {

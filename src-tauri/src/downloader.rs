@@ -142,7 +142,7 @@ where
                 )
                 .await?;
                 let done = completed_clone.fetch_add(1, Ordering::Relaxed) + 1;
-                if done == total_missing || done % 10 == 0 || total_missing < 30 {
+                if done == total_missing || done.is_multiple_of(10) || total_missing < 30 {
                     let elapsed = started.elapsed().as_secs_f64().max(0.05);
                     let mb_s = (bytes_clone.load(Ordering::Relaxed) as f64)
                         / (1024.0 * 1024.0)
@@ -168,13 +168,11 @@ fn is_non_retryable_http(err: &str) -> bool {
     if err.contains("cancelada por el usuario") {
         return true;
     }
-    if let Some(rest) = err.strip_prefix("HTTP ") {
-        if let Some(code_str) = rest.split_whitespace().next() {
-            if let Ok(code) = code_str.parse::<u16>() {
+    if let Some(rest) = err.strip_prefix("HTTP ")
+        && let Some(code_str) = rest.split_whitespace().next()
+            && let Ok(code) = code_str.parse::<u16>() {
                 return (400..500).contains(&code) && code != 408 && code != 429;
             }
-        }
-    }
     false
 }
 
@@ -370,18 +368,15 @@ async fn resolve_adoptium_jre(
         "https://api.adoptium.net/v3/assets/latest/{}/hotspot?os={}&architecture={}&image_type=jre&jvm_impl=hotspot&vendor=eclipse",
         major, os, arch
     );
-    if let Ok(resp) = client.get(&meta_url).send().await {
-        if resp.status().is_success() {
-            if let Ok(assets) = resp.json::<Vec<AdoptiumAsset>>().await {
-                if let Some(pkg) = assets
+    if let Ok(resp) = client.get(&meta_url).send().await
+        && resp.status().is_success()
+            && let Ok(assets) = resp.json::<Vec<AdoptiumAsset>>().await
+                && let Some(pkg) = assets
                     .into_iter()
                     .find_map(|a| a.binary.and_then(|b| b.package))
                 {
                     return (pkg.link, pkg.checksum);
                 }
-            }
-        }
-    }
     (fallback_url, None)
 }
 
@@ -392,11 +387,10 @@ pub async fn ensure_java_runtime(
     required_major: u32,
     preferred_path: Option<&str>,
 ) -> Result<String, String> {
-    if let Some(custom) = preferred_path.filter(|p| !p.trim().is_empty()) {
-        if Path::new(custom).exists() {
+    if let Some(custom) = preferred_path.filter(|p| !p.trim().is_empty())
+        && Path::new(custom).exists() {
             return Ok(custom.to_string());
         }
-    }
 
     // 1. Check portable runtimes previously downloaded & fully extracted by AmoraLauncher
     let portable_root = data_dir.join("runtimes").join(format!("java-{}", required_major));

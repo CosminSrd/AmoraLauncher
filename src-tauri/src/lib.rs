@@ -124,11 +124,10 @@ fn remove_account(account_id: String, state: State<'_, AppState>) -> Result<Pers
             return Err("Debes mantener al menos una cuenta.".to_string());
         }
         guard.accounts.retain(|a| a.id != account_id);
-        if guard.active_account.id == account_id {
-            if let Some(first) = guard.accounts.first().cloned() {
+        if guard.active_account.id == account_id
+            && let Some(first) = guard.accounts.first().cloned() {
                 guard.active_account = first;
             }
-        }
         guard.clone()
     };
     state.save()?;
@@ -154,11 +153,10 @@ async fn complete_microsoft_login(
 ) -> Result<Account, String> {
     let cancel_flag = Arc::new(AtomicBool::new(false));
     {
-        if let Ok(mut guard) = state.msa_cancel_flag.lock() {
-            if let Some(prev) = guard.replace(Arc::clone(&cancel_flag)) {
+        if let Ok(mut guard) = state.msa_cancel_flag.lock()
+            && let Some(prev) = guard.replace(Arc::clone(&cancel_flag)) {
                 prev.store(true, Ordering::Relaxed);
             }
-        }
     }
 
     let client = state.http.clone();
@@ -190,11 +188,10 @@ async fn complete_microsoft_login(
 
 #[tauri::command]
 fn cancel_microsoft_login(state: State<'_, AppState>) {
-    if let Ok(mut guard) = state.msa_cancel_flag.lock() {
-        if let Some(flag) = guard.take() {
+    if let Ok(mut guard) = state.msa_cancel_flag.lock()
+        && let Some(flag) = guard.take() {
             flag.store(true, Ordering::Relaxed);
         }
-    }
 }
 
 #[tauri::command]
@@ -299,11 +296,10 @@ fn delete_profile(
         if guard.profiles.len() == before {
             return Err("Perfil no encontrado.".to_string());
         }
-        if guard.active_profile_id == profile_id {
-            if let Some(first) = guard.profiles.first() {
+        if guard.active_profile_id == profile_id
+            && let Some(first) = guard.profiles.first() {
                 guard.active_profile_id = first.id.clone();
             }
-        }
         guard.clone()
     };
     state.save()?;

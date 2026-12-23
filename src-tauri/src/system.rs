@@ -133,7 +133,7 @@ pub fn detect_java_runtimes() -> Vec<JavaRuntime> {
         }
     }
 
-    runtimes.sort_by(|a, b| b.major.cmp(&a.major));
+    runtimes.sort_by_key(|a| std::cmp::Reverse(a.major));
     runtimes
 }
 
