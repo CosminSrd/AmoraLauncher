@@ -1,7 +1,11 @@
 <script lang="ts">
+  import { openUrl } from "@tauri-apps/plugin-opener";
   import { untrack } from "svelte";
   import {
+    cancelMicrosoftLogin,
     completeMicrosoftLogin,
+    deterministicBrowserUuid,
+    isTauri,
     setOfflineAccount,
     startMicrosoftLogin,
   } from "../ipc";
@@ -9,11 +13,21 @@
 
   interface Props {
     account: Account;
+    accounts: Account[];
     onClose: () => void;
     onAccountChanged: (account: Account) => void;
+    onSwitchAccount: (accountId: string) => void;
+    onRemoveAccount: (accountId: string) => void;
   }
 
-  let { account, onClose, onAccountChanged }: Props = $props();
+  let {
+    account,
+    accounts,
+    onClose,
+    onAccountChanged,
+    onSwitchAccount,
+    onRemoveAccount,
+  }: Props = $props();
 
   let mode = $state<"offline" | "microsoft">(
     untrack(() => (account.kind === "microsoft" ? "microsoft" : "offline")),
@@ -25,6 +39,34 @@
   let polling = $state(false);
   let devicePrompt = $state<DeviceCodePrompt | null>(null);
   let copiedCode = $state(false);
+  let avatarFailed = $state(false);
+
+  let previewUuid = $derived.by(() => {
+    const trimmed = nickInput.trim();
+    if (!trimmed || trimmed === account.username) return account.uuid;
+    return deterministicBrowserUuid(trimmed);
+  });
+
+  $effect(() => {
+    void nickInput;
+    avatarFailed = false;
+  });
+
+  async function handleCancelPolling() {
+    if (polling) {
+      await cancelMicrosoftLogin().catch(() => {});
+      polling = false;
+    }
+    devicePrompt = null;
+  }
+
+  async function handleClose() {
+    if (polling) {
+      await cancelMicrosoftLogin().catch(() => {});
+      polling = false;
+    }
+    onClose();
+  }
 
   async function handleSaveOffline(e: SubmitEvent) {
     e.preventDefault();
@@ -55,6 +97,7 @@
             prompt.clientId,
             prompt.deviceCode,
             prompt.interval,
+            prompt.expiresIn,
           );
           onAccountChanged(msaAccount);
           onClose();
@@ -73,36 +116,114 @@
 
   async function copyUserCode() {
     if (!devicePrompt?.userCode) return;
-    await navigator.clipboard.writeText(devicePrompt.userCode);
-    copiedCode = true;
-    setTimeout(() => (copiedCode = false), 1800);
+    try {
+      await navigator.clipboard.writeText(devicePrompt.userCode);
+      copiedCode = true;
+      setTimeout(() => (copiedCode = false), 1800);
+    } catch {
+      errorMsg = "No se pudo copiar el código al portapapeles.";
+    }
+  }
+
+  async function openVerificationUrl(e: MouseEvent) {
+    if (!devicePrompt?.verificationUri) return;
+    if (isTauri()) {
+      e.preventDefault();
+      try {
+        await openUrl(devicePrompt.verificationUri);
+      } catch {
+        window.open(devicePrompt.verificationUri, "_blank", "noopener,noreferrer");
+      }
+    }
+  }
+
+  function handleKeyDown(e: KeyboardEvent) {
+    if (e.key === "Escape") {
+      void handleClose();
+    }
   }
 </script>
+
+<svelte:window onkeydown={handleKeyDown} />
 
 <div
   class="backdrop"
   role="presentation"
   onclick={(e) => {
-    if (e.target === e.currentTarget && !polling) onClose();
+    if (e.target === e.currentTarget && !polling) void handleClose();
   }}
 >
   <div class="modal surface-card" role="dialog" aria-modal="true" aria-labelledby="account-modal-title">
     <header class="modal-header">
       <div class="header-with-skin">
-        <img
-          src="https://mc-heads.net/avatar/{encodeURIComponent(nickInput.trim() || account.username)}/64"
-          alt="Vista previa de skin"
-          class="skin-preview"
-        />
+        {#if !avatarFailed}
+          <img
+            src="https://mc-heads.net/avatar/{encodeURIComponent(nickInput.trim() || account.username)}/64"
+            alt="Vista previa de skin"
+            class="skin-preview"
+            onerror={() => (avatarFailed = true)}
+          />
+        {:else}
+          <div class="skin-preview mono" style="display:grid;place-items:center;font-weight:700;">
+            {(nickInput.trim() || account.username).slice(0, 2).toUpperCase()}
+          </div>
+        {/if}
         <div>
           <h2 id="account-modal-title">Cuenta de Jugador</h2>
           <p class="subtitle">Alterna entre Nick Offline libre o sesión oficial Microsoft / Xbox Live.</p>
         </div>
       </div>
-      <button id="btn-close-account-modal" type="button" class="close-btn" onclick={onClose} aria-label="Cerrar">
+      <button
+        id="btn-close-account-modal"
+        type="button"
+        class="close-btn"
+        onclick={() => void handleClose()}
+        aria-label="Cerrar"
+      >
         ✕
       </button>
     </header>
+
+    {#if accounts.length > 0}
+      <div class="saved-accounts">
+        <span class="uuid-label">Cuentas guardadas ({accounts.length})</span>
+        <div class="saved-accounts-list">
+          {#each accounts as acc (acc.id)}
+            {@const isCurrent = acc.id === account.id}
+            <div class="saved-account-row" class:current={isCurrent}>
+              <button
+                type="button"
+                class="saved-account-btn"
+                onclick={() => {
+                  if (!isCurrent && !polling) onSwitchAccount(acc.id);
+                }}
+                disabled={polling}
+              >
+                <span class="mono" style="font-weight:600;">{acc.username}</span>
+                <span class="badge" class:badge-emerald={acc.kind === "microsoft"}>
+                  {acc.kind === "microsoft" ? "MSA" : "Offline"}
+                </span>
+                {#if isCurrent}
+                  <span class="uuid-label" style="color:hsl(152,65%,64%);">Activa</span>
+                {/if}
+              </button>
+              {#if accounts.length > 1}
+                <button
+                  type="button"
+                  class="close-btn"
+                  style="width:24px;height:24px;font-size:0.72rem;"
+                  title="Eliminar cuenta"
+                  disabled={polling}
+                  onclick={() => onRemoveAccount(acc.id)}
+                >
+                  ✕
+                </button>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      </div>
+    {/if}
 
     <div class="mode-tabs" role="tablist">
       <button
@@ -148,8 +269,12 @@
         />
 
         <div class="uuid-preview">
-          <span class="uuid-label">UUID Offline estándar (RFC 4122 v3):</span>
-          <code class="mono">{account.uuid}</code>
+          <span class="uuid-label">
+            {nickInput.trim() === account.username
+              ? "UUID Offline guardado (RFC 4122 v3):"
+              : "Vista previa de UUID (se genera en Rust al guardar):"}
+          </span>
+          <code class="mono">{previewUuid}</code>
         </div>
 
         {#if errorMsg}
@@ -157,7 +282,7 @@
         {/if}
 
         <div class="modal-actions">
-          <button type="button" class="btn-secondary" onclick={onClose}>Cancelar</button>
+          <button type="button" class="btn-secondary" onclick={() => void handleClose()}>Cancelar</button>
           <button id="btn-save-offline-nick" type="submit" class="btn-primary" disabled={saving}>
             {saving ? "Guardando..." : "Guardar Nick"}
           </button>
@@ -185,7 +310,7 @@
             <p class="error-banner">{errorMsg}</p>
           {/if}
           <div class="modal-actions">
-            <button type="button" class="btn-secondary" onclick={onClose}>Cerrar</button>
+            <button type="button" class="btn-secondary" onclick={() => void handleClose()}>Cerrar</button>
             <button
               id="btn-start-ms-oauth"
               type="button"
@@ -218,14 +343,15 @@
           {/if}
 
           <div class="modal-actions">
-            <button type="button" class="btn-secondary" onclick={() => (devicePrompt = null)}>
-              Volver
+            <button type="button" class="btn-secondary" onclick={() => void handleCancelPolling()}>
+              {polling ? "Cancelar" : "Volver"}
             </button>
             <a
               class="btn-primary link-btn"
               href={devicePrompt.verificationUri}
               target="_blank"
               rel="noreferrer"
+              onclick={openVerificationUrl}
             >
               Abrir microsoft.com/link
             </a>
@@ -306,6 +432,43 @@
   .close-btn:hover {
     background: var(--bg-elevated);
     color: var(--text-primary);
+  }
+
+  .saved-accounts {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .saved-accounts-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    max-height: 120px;
+    overflow-y: auto;
+  }
+
+  .saved-account-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .saved-account-row.current {
+    border-color: hsla(152, 56%, 46%, 0.45);
+  }
+
+  .saved-account-btn {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    text-align: left;
+    font-size: 0.8rem;
   }
 
   .mode-tabs {

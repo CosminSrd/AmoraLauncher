@@ -16,10 +16,16 @@
     allocatedRamMb: number;
     launchPreview: LaunchPreview | null;
     progress: LaunchProgressEvent;
+    gameRunning: boolean;
     crashReport: CrashReport | null;
     onSelectProfile: (id: string) => void;
     onSaveProfile: (profile: LauncherProfile, setActive: boolean) => void;
+    onDeleteProfile: (id: string) => void;
+    onDuplicateProfile: (id: string) => void;
+    onOpenInstanceDir: (id: string) => void;
     onLaunch: () => void;
+    onCancelLaunch: () => void;
+    onKillGame: () => void;
     onOpenMods: () => void;
     onOpenConsole: () => void;
     onDismissCrash: () => void;
@@ -32,10 +38,16 @@
     allocatedRamMb,
     launchPreview,
     progress,
+    gameRunning,
     crashReport,
     onSelectProfile,
     onSaveProfile,
+    onDeleteProfile,
+    onDuplicateProfile,
+    onOpenInstanceDir,
     onLaunch,
+    onCancelLaunch,
+    onKillGame,
     onOpenMods,
     onOpenConsole,
     onDismissCrash,
@@ -74,24 +86,42 @@
     low_resource: "Low-RAM",
   };
 
+  function isDefaultProfileName(name: string, mcVersion: string, loader: Modloader): boolean {
+    return name === `${mcVersion} · ${loaderLabels[loader]} Optimizado`;
+  }
+
   function handleQuickVersionChange(newVersion: string) {
+    const nextName = isDefaultProfileName(
+      activeProfile.name,
+      activeProfile.mcVersion,
+      activeProfile.loader,
+    )
+      ? `${newVersion} · ${loaderLabels[activeProfile.loader]} Optimizado`
+      : activeProfile.name;
     onSaveProfile(
       {
         ...activeProfile,
         mcVersion: newVersion,
-        name: `${newVersion} · ${loaderLabels[activeProfile.loader]} Optimizado`,
+        name: nextName,
       },
       true,
     );
   }
 
   function handleQuickLoaderChange(newLoader: Modloader) {
+    const nextName = isDefaultProfileName(
+      activeProfile.name,
+      activeProfile.mcVersion,
+      activeProfile.loader,
+    )
+      ? `${activeProfile.mcVersion} · ${loaderLabels[newLoader]} Optimizado`
+      : activeProfile.name;
     onSaveProfile(
       {
         ...activeProfile,
         loader: newLoader,
         bundlePerfMods: newLoader !== "vanilla",
-        name: `${activeProfile.mcVersion} · ${loaderLabels[newLoader]} Optimizado`,
+        name: nextName,
       },
       true,
     );
@@ -145,6 +175,9 @@
       {#if crashReport.suspectLine}
         <code class="crash-line mono">{crashReport.suspectLine}</code>
       {/if}
+      {#if crashReport.reportFile}
+        <p class="crash-tip mono" style="font-size:0.74rem;opacity:0.8;">Reporte: {crashReport.reportFile}</p>
+      {/if}
     </div>
   {/if}
   <!-- Hero Showcase -->
@@ -182,14 +215,45 @@
   <div class="profiles-section">
     <div class="section-header">
       <h2>Tus Instancias Optimizadas</h2>
-      <button
-        id="btn-new-profile"
-        type="button"
-        class="btn-secondary"
-        onclick={() => (showCreator = !showCreator)}
-      >
-        {showCreator ? "Cancelar" : "+ Nueva Instancia"}
-      </button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button
+          id="btn-open-instance-dir"
+          type="button"
+          class="btn-secondary"
+          title="Abrir carpeta de la instancia activa"
+          onclick={() => onOpenInstanceDir(activeProfile.id)}
+        >
+          Carpeta
+        </button>
+        <button
+          id="btn-duplicate-profile"
+          type="button"
+          class="btn-secondary"
+          title="Duplicar la instancia activa"
+          onclick={() => onDuplicateProfile(activeProfile.id)}
+        >
+          Duplicar
+        </button>
+        {#if profiles.length > 1}
+          <button
+            id="btn-delete-profile"
+            type="button"
+            class="btn-secondary"
+            title="Eliminar la instancia activa"
+            onclick={() => onDeleteProfile(activeProfile.id)}
+          >
+            Eliminar
+          </button>
+        {/if}
+        <button
+          id="btn-new-profile"
+          type="button"
+          class="btn-secondary"
+          onclick={() => (showCreator = !showCreator)}
+        >
+          {showCreator ? "Cancelar" : "+ Nueva Instancia"}
+        </button>
+      </div>
     </div>
 
     {#if showCreator}
@@ -258,6 +322,7 @@
           type="button"
           class="profile-card surface-card"
           class:active={isSelected}
+          aria-pressed={isSelected}
           onclick={() => onSelectProfile(prof.id)}
         >
           <div class="prof-top">
@@ -334,18 +399,38 @@
       {/if}
     </div>
 
-    <button
-      id="btn-launch-minecraft"
-      type="button"
-      class="btn-primary launch-cta"
-      disabled={progress.active}
-      onclick={onLaunch}
-    >
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-        <polygon points="6 3 20 12 6 21 6 3"></polygon>
-      </svg>
-      <span>{progress.active ? "LANZANDO..." : "JUGAR"}</span>
-    </button>
+    {#if gameRunning}
+      <button
+        id="btn-kill-minecraft"
+        type="button"
+        class="btn-secondary launch-cta"
+        style="border-color:hsla(4,78%,58%,0.55);color:hsl(4,88%,78%);"
+        onclick={onKillGame}
+      >
+        <span>DETENER</span>
+      </button>
+    {:else if progress.active}
+      <button
+        id="btn-cancel-launch"
+        type="button"
+        class="btn-secondary launch-cta"
+        onclick={onCancelLaunch}
+      >
+        <span>CANCELAR</span>
+      </button>
+    {:else}
+      <button
+        id="btn-launch-minecraft"
+        type="button"
+        class="btn-primary launch-cta"
+        onclick={onLaunch}
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <polygon points="6 3 20 12 6 21 6 3"></polygon>
+        </svg>
+        <span>JUGAR</span>
+      </button>
+    {/if}
   </footer>
 </section>
 

@@ -46,6 +46,7 @@ pub fn create_offline_account(username: &str) -> Result<Account, String> {
         refresh_token: None,
         expires_at: None,
         ms_client_id: None,
+        xuid: None,
     })
 }
 
@@ -150,6 +151,8 @@ struct XblDisplayClaims {
 #[derive(Deserialize)]
 struct XblXui {
     uhs: String,
+    #[serde(default)]
+    xid: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -172,7 +175,7 @@ struct McProfileResponse {
 
 fn format_hyphenated_uuid(raw: &str) -> String {
     let clean = raw.replace('-', "");
-    if clean.len() == 32 {
+    if clean.len() == 32 && clean.is_ascii() {
         format!(
             "{}-{}-{}-{}-{}",
             &clean[0..8],
@@ -218,11 +221,11 @@ async fn exchange_msa_to_minecraft(
         .json()
         .await
         .map_err(|e| format!("Respuesta Xbox Live inválida: {}", e))?;
-    let uhs = xbl
+    let (uhs, xuid) = xbl
         .display_claims
         .xui
         .first()
-        .map(|x| x.uhs.clone())
+        .map(|x| (x.uhs.clone(), x.xid.clone()))
         .ok_or_else(|| "Xbox Live no devolvió userhash (uhs)".to_string())?;
 
     // Step 3: XSTS Authorize
@@ -244,8 +247,10 @@ async fn exchange_msa_to_minecraft(
     if !xsts_resp.status().is_success() {
         let err_json = xsts_resp.json::<XstsErrorResp>().await.ok();
         let friendly = match err_json.and_then(|e| e.xerr) {
+            Some(2148916227) => "Esta cuenta ha sido suspendida o bloqueada por Xbox.",
             Some(2148916233) => "Esta cuenta Microsoft no tiene un perfil de Xbox creado. Entra una vez en xbox.com para crearlo.",
             Some(2148916235) => "Xbox Live no está disponible en tu país o región.",
+            Some(2148916236) | Some(2148916237) => "Esta cuenta requiere verificación de edad adulta en xbox.com.",
             Some(2148916238) => "Cuenta de menor de edad: un adulto debe añadirla a una familia de Microsoft.",
             _ => "Xbox XSTS rechazó la autorización de la cuenta.",
         };
@@ -311,20 +316,32 @@ async fn exchange_msa_to_minecraft(
         refresh_token: msa_refresh_token,
         expires_at: Some(expires_at),
         ms_client_id: Some(client_id),
+        xuid,
     })
 }
 
-/// Polls Microsoft OAuth token endpoint until the user finishes signing in on microsoft.com/link.
+/// Polls Microsoft OAuth token endpoint until the user finishes signing in on microsoft.com/link,
+/// honoring `expires_in`, RFC 8628 `slow_down`, and an optional cancellation flag.
 pub async fn complete_microsoft_device_login(
     client: &reqwest::Client,
     client_id: &str,
     device_code: &str,
     interval_secs: u64,
+    expires_in_secs: u64,
+    cancel_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) -> Result<Account, String> {
-    let wait_secs = interval_secs.clamp(3, 10);
+    let mut wait_secs = interval_secs.clamp(3, 30);
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(expires_in_secs.clamp(60, 900));
 
-    // Poll up to ~3 minutes
-    for _ in 0..36 {
+    while std::time::Instant::now() < deadline {
+        if cancel_flag
+            .as_ref()
+            .is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
+        {
+            return Err("Inicio de sesión cancelado por el usuario.".to_string());
+        }
+
         let resp = client
             .post("https://login.microsoftonline.com/consumers/oauth2/v2.0/token")
             .form(&[
@@ -336,10 +353,17 @@ pub async fn complete_microsoft_device_login(
             .await
             .map_err(|e| format!("Error consultando estado de login Microsoft: {}", e))?;
 
-        let token_body: MsTokenResponse = resp
-            .json()
+        let status = resp.status();
+        let raw_text = resp
+            .text()
             .await
-            .map_err(|e| format!("Respuesta token Microsoft inválida: {}", e))?;
+            .map_err(|e| format!("Error leyendo respuesta token Microsoft: {}", e))?;
+        let token_body: MsTokenResponse = serde_json::from_str(&raw_text).map_err(|_| {
+            format!(
+                "Microsoft OAuth devolvió respuesta inesperada (HTTP {})",
+                status.as_u16()
+            )
+        })?;
 
         if let Some(access_token) = token_body.access_token {
             return exchange_msa_to_minecraft(
@@ -352,11 +376,13 @@ pub async fn complete_microsoft_device_login(
         }
 
         match token_body.error.as_deref() {
-            Some("authorization_pending") => {
+            Some("authorization_pending") | None => {
                 tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
             }
             Some("slow_down") => {
-                tokio::time::sleep(std::time::Duration::from_secs(wait_secs + 3)).await;
+                // RFC 8628 requires permanently increasing the polling interval by 5 seconds
+                wait_secs = (wait_secs + 5).min(30);
+                tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
             }
             Some("expired_token") => {
                 return Err("El código ha expirado. Genera uno nuevo para iniciar sesión.".to_string());
@@ -368,9 +394,6 @@ pub async fn complete_microsoft_device_login(
                 return Err(token_body
                     .error_description
                     .unwrap_or_else(|| format!("Error OAuth Microsoft: {}", other)));
-            }
-            None => {
-                tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
             }
         }
     }
@@ -411,13 +434,27 @@ pub async fn refresh_microsoft_account_if_needed(
         .await
         .map_err(|e| format!("Error renovando sesión Microsoft: {}", e))?;
 
-    let token_body: MsTokenResponse = resp
-        .json()
+    let status = resp.status();
+    let raw_text = resp
+        .text()
         .await
-        .map_err(|e| format!("Respuesta de renovación inválida: {}", e))?;
+        .map_err(|e| format!("Error leyendo respuesta de renovación: {}", e))?;
+    let token_body: MsTokenResponse = serde_json::from_str(&raw_text).map_err(|_| {
+        format!(
+            "Error renovando sesión Microsoft (HTTP {})",
+            status.as_u16()
+        )
+    })?;
 
     let Some(access_token) = token_body.access_token else {
-        return Err("La sesión de Microsoft caducó. Vuelve a iniciar sesión en tu cuenta.".to_string());
+        let detail = token_body
+            .error_description
+            .or(token_body.error)
+            .unwrap_or_else(|| "token expirado".to_string());
+        return Err(format!(
+            "La sesión de Microsoft caducó ({}). Vuelve a iniciar sesión en tu cuenta.",
+            detail
+        ));
     };
 
     let updated = exchange_msa_to_minecraft(

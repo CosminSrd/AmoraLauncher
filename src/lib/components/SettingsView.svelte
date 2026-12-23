@@ -40,6 +40,11 @@
     telemetry ? Math.min(Math.max(4096, telemetry.totalRamMb - 2048), 24576) : 16384,
   );
 
+  let draftRamMb = $state(4096);
+  $effect(() => {
+    draftRamMb = settings.allocatedRamMb;
+  });
+
   function updateField<K extends keyof LauncherSettings>(
     key: K,
     value: LauncherSettings[K],
@@ -75,7 +80,7 @@
           </p>
         </div>
         <div class="ram-readout mono">
-          {settings.allocatedRamMb} MB <span>({formatGb(settings.allocatedRamMb)})</span>
+          {draftRamMb} MB <span>({formatGb(draftRamMb)})</span>
         </div>
       </div>
 
@@ -86,8 +91,10 @@
         min="1024"
         max={maxSliderRam}
         step="512"
-        value={settings.allocatedRamMb}
+        value={draftRamMb}
         oninput={(e) =>
+          (draftRamMb = Number((e.currentTarget as HTMLInputElement).value))}
+        onchange={(e) =>
           updateField("allocatedRamMb", Number((e.currentTarget as HTMLInputElement).value))}
       />
 
@@ -97,7 +104,11 @@
           id="btn-apply-recommended-ram"
           type="button"
           class="sweetspot-btn"
-          onclick={() => updateField("allocatedRamMb", telemetry?.recommendedRamMb ?? 4096)}
+          onclick={() => {
+            const rec = telemetry?.recommendedRamMb ?? 4096;
+            draftRamMb = rec;
+            updateField("allocatedRamMb", rec);
+          }}
         >
           Aplicar óptimo ({formatGb(telemetry?.recommendedRamMb ?? 4096)})
         </button>
@@ -125,7 +136,7 @@
           onclick={() => updateField("jvmPreset", "auto_optimized")}
         >
           <strong>Auto Inteligente</strong>
-          <span>ZGC Generacional en Java 21+ y Aikar G1GC en Java 8/17</span>
+          <span>ZGC en Java 21+ Turbo y Aikar G1GC en Java 8/17</span>
         </button>
 
         <button
@@ -136,7 +147,18 @@
           onclick={() => updateField("jvmPreset", "zgc")}
         >
           <strong>Generational ZGC</strong>
-          <span>Pausas menores a 1ms para 1.20.5+ / 1.21+ con 4GB+ RAM</span>
+          <span>Pausas menores a 1ms para Java 21+ / 25 con 4GB+ RAM</span>
+        </button>
+
+        <button
+          id="btn-jvm-aikar"
+          type="button"
+          class="preset-option"
+          class:selected={settings.jvmPreset === "aikar_g1gc"}
+          onclick={() => updateField("jvmPreset", "aikar_g1gc")}
+        >
+          <strong>Aikar G1GC</strong>
+          <span>Clásico y estable para todas las versiones y modpacks</span>
         </button>
 
         <button
@@ -198,7 +220,7 @@
         >
           <div>
             <strong>Selección automática por versión</strong>
-            <span class="java-path">Elige Java 21 (1.21+), Java 17 (1.18–1.20.4) o Java 8 (1.16.5−)</span>
+            <span class="java-path">Elige Java 25 (26.x), Java 21 (1.20.5+), Java 17 (1.17–1.20.4) o Java 8 (1.16.5−)</span>
           </div>
           <span class="badge badge-emerald">Recomendado</span>
         </button>
@@ -232,6 +254,52 @@
             updateField("hideOnLaunch", (e.currentTarget as HTMLInputElement).checked)}
         />
       </label>
+
+      <label class="toggle-row" for="toggle-close-on-launch">
+        <div>
+          <strong>Cerrar el launcher al iniciar Minecraft</strong>
+          <span>Cierra el proceso por completo para liberar toda la memoria RAM posible.</span>
+        </div>
+        <input
+          id="toggle-close-on-launch"
+          type="checkbox"
+          checked={settings.closeOnLaunch}
+          onchange={(e) =>
+            updateField("closeOnLaunch", (e.currentTarget as HTMLInputElement).checked)}
+        />
+      </label>
+
+      <label class="toggle-row" for="toggle-show-snapshots">
+        <div>
+          <strong>Mostrar snapshots y versiones experimentales</strong>
+          <span>Incluye las últimas snapshots de Mojang en el selector de versiones.</span>
+        </div>
+        <input
+          id="toggle-show-snapshots"
+          type="checkbox"
+          checked={settings.showSnapshots}
+          onchange={(e) =>
+            updateField("showSnapshots", (e.currentTarget as HTMLInputElement).checked)}
+        />
+      </label>
+
+      <div class="toggle-row">
+        <div>
+          <strong>Descargas paralelas ({settings.concurrentDownloads})</strong>
+          <span>Número máximo de archivos descargados simultáneamente (2–24).</span>
+        </div>
+        <input
+          id="input-concurrent-downloads"
+          type="range"
+          min="2"
+          max="24"
+          step="2"
+          style="width:140px;"
+          value={settings.concurrentDownloads}
+          onchange={(e) =>
+            updateField("concurrentDownloads", Number((e.currentTarget as HTMLInputElement).value))}
+        />
+      </div>
     </article>
 
     <!-- Auto-Updater Section -->
@@ -260,6 +328,18 @@
             {checkingUpdates ? "Comprobando..." : "Buscar actualizaciones"}
           </button>
 
+          {#if updateInfo?.releaseUrl}
+            <a
+              class="btn-secondary"
+              style="display:inline-flex;align-items:center;text-decoration:none;"
+              href={updateInfo.releaseUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Ver en GitHub
+            </a>
+          {/if}
+
           {#if updateInfo?.updateAvailable}
             <button
               id="btn-settings-install-update"
@@ -276,9 +356,19 @@
         </div>
       </div>
 
+      {#if updateInfo?.updateAvailable && updateInfo.releaseNotes}
+        <div class="flags-preview">
+          <span class="flags-title">Notas de v{updateInfo.latestVersion}:</span>
+          <code style="white-space:pre-wrap;font-family:var(--font-sans);">{updateInfo.releaseNotes.slice(0, 600)}</code>
+        </div>
+      {/if}
+
       {#if updateProgress.active}
         <div class="flags-preview">
-          <span class="flags-title">{updateProgress.stage}</span>
+          <span class="flags-title">{updateProgress.stage} ({updateProgress.percent}%)</span>
+          <div style="height:6px;border-radius:999px;background:var(--bg-elevated);overflow:hidden;margin-top:6px;">
+            <div style="height:100%;width:{updateProgress.percent}%;background:var(--accent-primary);"></div>
+          </div>
         </div>
       {/if}
     </article>

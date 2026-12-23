@@ -10,21 +10,61 @@
 
   let { logs, launchPreview, onClearLogs, onTriggerTestLaunch }: Props = $props();
 
-  let filter = $state<"ALL" | "INFO" | "CMD" | "WARN">("ALL");
+  let filter = $state<"ALL" | "INFO" | "CMD" | "WARN" | "ERROR">("ALL");
+  let searchQuery = $state("");
+  let autoScroll = $state(true);
   let copied = $state(false);
+  let copiedLogs = $state(false);
+  let terminalEl = $state<HTMLDivElement | null>(null);
 
-  let filteredLogs = $derived(
-    filter === "ALL"
-      ? logs
-      : logs.filter((entry) => entry.level === filter || (filter === "INFO" && entry.level === "SUCCESS")),
-  );
+  let filteredLogs = $derived.by(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return logs.filter((entry) => {
+      const levelMatch =
+        filter === "ALL" ||
+        entry.level === filter ||
+        (filter === "INFO" && entry.level === "SUCCESS");
+      if (!levelMatch) return false;
+      if (!q) return true;
+      return (
+        entry.message.toLowerCase().includes(q) ||
+        entry.source.toLowerCase().includes(q) ||
+        entry.level.toLowerCase().includes(q)
+      );
+    });
+  });
+
+  $effect(() => {
+    void filteredLogs.length;
+    if (autoScroll && terminalEl) {
+      terminalEl.scrollTop = terminalEl.scrollHeight;
+    }
+  });
 
   async function copyCommand() {
     if (!launchPreview) return;
-    const full = `${launchPreview.executable} ${launchPreview.jvmArgs.join(" ")} ${launchPreview.gameArgs.join(" ")}`;
-    await navigator.clipboard.writeText(full);
-    copied = true;
-    setTimeout(() => (copied = false), 1800);
+    try {
+      const full = `${launchPreview.executable} ${launchPreview.jvmArgs.join(" ")} ${launchPreview.gameArgs.join(" ")}`;
+      await navigator.clipboard.writeText(full);
+      copied = true;
+      setTimeout(() => (copied = false), 1800);
+    } catch {
+      // Clipboard unavailable
+    }
+  }
+
+  async function copyLogs() {
+    if (filteredLogs.length === 0) return;
+    try {
+      const text = filteredLogs
+        .map((e) => `${e.timestamp} [${e.level}] ${e.source}: ${e.message}`)
+        .join("\n");
+      await navigator.clipboard.writeText(text);
+      copiedLogs = true;
+      setTimeout(() => (copiedLogs = false), 1800);
+    } catch {
+      // Clipboard unavailable
+    }
   }
 </script>
 
@@ -38,6 +78,9 @@
     </div>
 
     <div class="header-actions">
+      <button id="btn-copy-logs" type="button" class="btn-secondary" onclick={copyLogs} disabled={filteredLogs.length === 0}>
+        {copiedLogs ? "✓ Logs copiados" : "Copiar logs"}
+      </button>
       <button id="btn-copy-jvm-cmd" type="button" class="btn-secondary" onclick={copyCommand}>
         {copied ? "✓ Comando copiado" : "Copiar comando JVM"}
       </button>
@@ -51,32 +94,49 @@
   </header>
 
   <div class="filter-bar">
-    {#each [
-      { id: "ALL", label: "Todos" },
-      { id: "INFO", label: "Info" },
-      { id: "CMD", label: "Flags JVM" },
-      { id: "WARN", label: "Avisos" },
-    ] as f (f.id)}
-      <button
-        id="filter-log-{f.id.toLowerCase()}"
-        type="button"
-        class="filter-chip"
-        class:active={filter === f.id}
-        onclick={() => (filter = f.id as "ALL" | "INFO" | "CMD" | "WARN")}
-      >
-        {f.label}
-      </button>
-    {/each}
+    <div class="filter-chips">
+      {#each [
+        { id: "ALL", label: "Todos" },
+        { id: "INFO", label: "Info" },
+        { id: "CMD", label: "Flags JVM" },
+        { id: "WARN", label: "Avisos" },
+        { id: "ERROR", label: "Errores" },
+      ] as f (f.id)}
+        <button
+          id="filter-log-{f.id.toLowerCase()}"
+          type="button"
+          class="filter-chip"
+          class:active={filter === f.id}
+          onclick={() => (filter = f.id as "ALL" | "INFO" | "CMD" | "WARN" | "ERROR")}
+        >
+          {f.label}
+        </button>
+      {/each}
+    </div>
+
+    <div class="filter-tools">
+      <input
+        id="console-search-input"
+        type="search"
+        class="input-field console-search"
+        placeholder="Filtrar texto..."
+        bind:value={searchQuery}
+      />
+      <label class="autoscroll-toggle">
+        <input type="checkbox" bind:checked={autoScroll} />
+        <span>Auto-scroll</span>
+      </label>
+    </div>
   </div>
 
-  <div class="terminal surface-card mono" role="log" aria-live="polite">
+  <div class="terminal surface-card mono" role="log" aria-live="polite" bind:this={terminalEl}>
     {#if filteredLogs.length === 0}
       <div class="empty-state">
         <p>Sin eventos registrados todavía.</p>
         <span>Pulsa <strong>Jugar</strong> o <strong>Probar Pipeline</strong> para inspeccionar la invocación de Java y los flags GC en tiempo real.</span>
       </div>
     {:else}
-      {#each filteredLogs as entry, idx (idx)}
+      {#each filteredLogs as entry, idx (entry.id ?? idx)}
         <div class="log-line level-{entry.level.toLowerCase()}">
           <span class="ts">{entry.timestamp}</span>
           <span class="lvl">[{entry.level}]</span>
@@ -121,6 +181,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-wrap: wrap;
   }
 
   .btn-compact {
@@ -131,7 +192,39 @@
 
   .filter-bar {
     display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .filter-chips {
+    display: flex;
     gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .filter-tools {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .console-search {
+    height: 30px;
+    width: 190px;
+    font-size: 0.78rem;
+    padding: 0 10px;
+  }
+
+  .autoscroll-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+    white-space: nowrap;
   }
 
   .filter-chip {
@@ -224,6 +317,11 @@
 
   .level-warn .lvl,
   .level-warn .msg {
-    color: hsl(16, 90%, 68%);
+    color: hsl(26, 90%, 68%);
+  }
+
+  .level-error .lvl,
+  .level-error .msg {
+    color: hsl(4, 88%, 72%);
   }
 </style>

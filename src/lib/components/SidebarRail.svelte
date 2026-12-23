@@ -70,6 +70,7 @@
         type="button"
         class="nav-item"
         class:active={activeTab === item.id}
+        aria-current={activeTab === item.id ? "page" : undefined}
         onclick={() => onSelectTab(item.id)}
         title={item.hint}
       >

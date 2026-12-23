@@ -2,11 +2,15 @@ use crate::models::CrashReport;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-/// Finds the most recent crash report written in `instances/<id>/crash-reports/` during the last 3 minutes.
-fn read_recent_crash_file(instance_dir: &Path) -> Option<(String, String)> {
+/// Finds the most recent crash report written in `instances/<id>/crash-reports/` after `since` (or last 3 minutes).
+fn read_recent_crash_file(
+    instance_dir: &Path,
+    since: Option<SystemTime>,
+) -> Option<(String, String)> {
     let dir = instance_dir.join("crash-reports");
     let entries = std::fs::read_dir(dir).ok()?;
     let now = SystemTime::now();
+    let cutoff = since.unwrap_or_else(|| now - Duration::from_secs(180));
 
     let mut newest: Option<(SystemTime, std::path::PathBuf)> = None;
     for entry in entries.flatten() {
@@ -16,7 +20,7 @@ fn read_recent_crash_file(instance_dir: &Path) -> Option<(String, String)> {
         }
         let Ok(meta) = entry.metadata() else { continue };
         let Ok(modified) = meta.modified() else { continue };
-        if now.duration_since(modified).unwrap_or(Duration::MAX) > Duration::from_secs(180) {
+        if modified < cutoff {
             continue;
         }
         if newest.as_ref().is_none_or(|(t, _)| modified > *t) {
@@ -49,7 +53,16 @@ pub fn analyze_minecraft_crash(
     log_lines: &[String],
     instance_dir: &Path,
 ) -> CrashReport {
-    let recent_file = read_recent_crash_file(instance_dir);
+    analyze_minecraft_crash_since(exit_code, log_lines, instance_dir, None)
+}
+
+pub fn analyze_minecraft_crash_since(
+    exit_code: i32,
+    log_lines: &[String],
+    instance_dir: &Path,
+    started_at: Option<SystemTime>,
+) -> CrashReport {
+    let recent_file = read_recent_crash_file(instance_dir, started_at);
     let report_file = recent_file.as_ref().map(|(p, _)| p.clone());
 
     let mut combined = log_lines.join("\n");
@@ -121,10 +134,30 @@ pub fn analyze_minecraft_crash(
         };
     }
 
-    // 5. OpenGL / GPU Driver Crash
+    // 5. Native JVM / Access Violation Crash
+    if lower.contains("exception_access_violation")
+        || lower.contains("sigsegv")
+        || lower.contains("hs_err_pid")
+        || lower.contains("fatal error has been detected by the java runtime")
+    {
+        return CrashReport {
+            title: "Cierre nativo crítico de la JVM (SIGSEGV / Access Violation)".to_string(),
+            summary: "Java sufrió un fallo a nivel de sistema o controlador nativo (GPU, audio o librería C++).".to_string(),
+            suggestion: "Actualiza drivers gráficos, reduce el uso de mods nativos o revisa si hay un archivo hs_err_pid*.log en la carpeta de la instancia.".to_string(),
+            exit_code,
+            suspect_line: find_matching_line(
+                &combined,
+                &["exception_access_violation", "sigsegv", "hs_err_pid", "problematic frame"],
+            ),
+            report_file,
+        };
+    }
+
+    // 6. OpenGL / GPU Driver Crash
     if lower.contains("glfw error")
         || lower.contains("pixel format not accelerated")
-        || lower.contains("opengl")
+        || lower.contains("opengl error")
+        || lower.contains("opengl context")
         || lower.contains("atio6axx.dll")
         || lower.contains("nvoglv64.dll")
         || lower.contains("ig75icd64.dll")
@@ -134,13 +167,57 @@ pub fn analyze_minecraft_crash(
             summary: "El controlador de tu tarjeta gráfica rechazó la inicialización de la ventana OpenGL de Minecraft.".to_string(),
             suggestion: "Actualiza los drivers de tu GPU (NVIDIA, AMD o Intel). Si usas un shader muy pesado, prueba a desactivarlo.".to_string(),
             exit_code,
-            suspect_line: find_matching_line(&combined, &["glfw error", "pixel format", "opengl", "atio6axx", "nvoglv64"]),
+            suspect_line: find_matching_line(
+                &combined,
+                &["glfw error", "pixel format", "opengl error", "opengl context", "atio6axx", "nvoglv64"],
+            ),
             report_file,
         };
     }
 
-    // 6. Generic fallback extracting the cleanest Java exception line
-    let suspect = find_matching_line(&combined, &["caused by:", "exception", "error:", "fatal"]);
+    // 7. Missing Class / Binary Incompatibility between mods
+    if lower.contains("classnotfoundexception")
+        || lower.contains("noclassdeffounderror")
+        || lower.contains("nosuchmethoderror")
+    {
+        return CrashReport {
+            title: "Incompatibilidad de versión entre mods (Clase o método ausente)".to_string(),
+            summary: "Un mod intentó usar una clase o función que no existe en esta versión de Minecraft o de otra librería.".to_string(),
+            suggestion: "Revisa que todos tus mods coincidan exactamente con tu versión de Minecraft y loader, o desactiva el último mod instalado.".to_string(),
+            exit_code,
+            suspect_line: find_matching_line(
+                &combined,
+                &["classnotfoundexception", "noclassdeffounderror", "nosuchmethoderror"],
+            ),
+            report_file,
+        };
+    }
+
+    // 8. Disk full / Locked world
+    if lower.contains("no space left on device") {
+        return CrashReport {
+            title: "Espacio insuficiente en disco".to_string(),
+            summary: "No queda espacio libre en el disco para guardar archivos o mundos de Minecraft.".to_string(),
+            suggestion: "Libera espacio en disco y vuelve a iniciar el juego.".to_string(),
+            exit_code,
+            suspect_line: find_matching_line(&combined, &["no space left on device"]),
+            report_file,
+        };
+    }
+
+    if lower.contains("session.lock") {
+        return CrashReport {
+            title: "Mundo bloqueado por otra instancia (session.lock)".to_string(),
+            summary: "Otro proceso de Minecraft está usando el mismo mundo o perfil al mismo tiempo.".to_string(),
+            suggestion: "Cierra cualquier otra ventana de Minecraft abierta y vuelve a intentarlo.".to_string(),
+            exit_code,
+            suspect_line: find_matching_line(&combined, &["session.lock"]),
+            report_file,
+        };
+    }
+
+    // 9. Generic fallback extracting the cleanest Java exception line
+    let suspect = find_matching_line(&combined, &["caused by:", "exception", "fatal error", "fatal"]);
     CrashReport {
         title: format!("Minecraft se cerró inesperadamente (código {})", exit_code),
         summary: "El proceso de Java finalizó con un error no estándar.".to_string(),

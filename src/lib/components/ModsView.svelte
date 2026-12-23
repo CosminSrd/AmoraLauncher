@@ -14,9 +14,17 @@
   let { profile, onUpdateProfile }: Props = $props();
 
   let projectType = $state<ModrinthProjectType>("mod");
+  let sortIndex = $state<"downloads" | "relevance" | "updated" | "newest">("downloads");
   let query = $state("");
   let items = $state<ModrinthMod[]>([]);
   let loading = $state(false);
+  let loadingMore = $state(false);
+  let hasMore = $state(false);
+  let offset = $state(0);
+  let errorMsg = $state("");
+  let onlyInstalled = $state(false);
+  let failedIcons = $state<Record<string, boolean>>({});
+  let latestRequestId = 0;
 
   const CORE_STACK = [
     "sodium",
@@ -26,12 +34,46 @@
     "entityculling",
   ];
 
-  async function runSearch() {
-    loading = true;
+  async function runSearch(append = false) {
+    const reqId = ++latestRequestId;
+    const nextOffset = append ? offset : 0;
+    if (append) {
+      loadingMore = true;
+    } else {
+      loading = true;
+      errorMsg = "";
+    }
     try {
-      items = await searchMods(query, profile.mcVersion, profile.loader, projectType);
+      const results = await searchMods(
+        query,
+        profile.mcVersion,
+        profile.loader,
+        projectType,
+        sortIndex,
+        nextOffset,
+      );
+      if (reqId === latestRequestId) {
+        if (append) {
+          const seen = new Set(items.map((m) => m.projectId));
+          const fresh = results.filter((m) => !seen.has(m.projectId));
+          items = [...items, ...fresh];
+        } else {
+          items = results;
+        }
+        offset = nextOffset + results.length;
+        hasMore = results.length >= 18;
+      }
+    } catch (err) {
+      if (reqId === latestRequestId) {
+        errorMsg = err instanceof Error ? err.message : String(err);
+        if (!append) items = [];
+        hasMore = false;
+      }
     } finally {
-      loading = false;
+      if (reqId === latestRequestId) {
+        loading = false;
+        loadingMore = false;
+      }
     }
   }
 
@@ -39,7 +81,8 @@
     void profile.mcVersion;
     void profile.loader;
     void projectType;
-    runSearch();
+    void sortIndex;
+    runSearch(false);
   });
 
   function isInstalled(slug: string): boolean {
@@ -51,6 +94,10 @@
     }
     return profile.installedMods.includes(slug);
   }
+
+  let visibleItems = $derived(
+    onlyInstalled ? items.filter((m) => isInstalled(m.slug)) : items,
+  );
 
   function toggleItem(slug: string) {
     if (projectType === "shader") {
@@ -130,6 +177,8 @@
         <button
           id="tab-modrinth-mod"
           type="button"
+          role="tab"
+          aria-selected={projectType === "mod"}
           class="type-btn"
           class:active={projectType === "mod"}
           onclick={() => (projectType = "mod")}
@@ -139,6 +188,8 @@
         <button
           id="tab-modrinth-shader"
           type="button"
+          role="tab"
+          aria-selected={projectType === "shader"}
           class="type-btn"
           class:active={projectType === "shader"}
           onclick={() => (projectType = "shader")}
@@ -148,6 +199,8 @@
         <button
           id="tab-modrinth-rp"
           type="button"
+          role="tab"
+          aria-selected={projectType === "resourcepack"}
           class="type-btn"
           class:active={projectType === "resourcepack"}
           onclick={() => (projectType = "resourcepack")}
@@ -162,7 +215,11 @@
         <div class="pack-info">
           <span class="badge badge-emerald">1-Click FPS Boost</span>
           <strong>Pack Base Ultraligero</strong>
-          <span class="pack-desc">Sodium + Lithium + FerriteCore + EntityCulling + ImmediatelyFast</span>
+          <span class="pack-desc">
+            {profile.loader === "vanilla"
+              ? "Este perfil es Vanilla. Al activar el pack se cambiará a Fabric automáticamente."
+              : "Sodium + Lithium + FerriteCore + EntityCulling + ImmediatelyFast"}
+          </span>
         </div>
         <button id="btn-apply-perf-pack" type="button" class="btn-secondary" onclick={applyOptimizationPack}>
           Activar todo ({CORE_STACK.length})
@@ -197,47 +254,105 @@
           : "Buscar mods ligeros en Modrinth (ej. Sodium, Iris, Zoomify, FerriteCore)..."}
       bind:value={query}
     />
+    <select
+      id="modrinth-sort-select"
+      class="select-field"
+      style="width:auto;min-width:140px;"
+      aria-label="Ordenar resultados"
+      bind:value={sortIndex}
+    >
+      <option value="downloads">Más descargados</option>
+      <option value="relevance">Relevancia</option>
+      <option value="updated">Actualizados</option>
+      <option value="newest">Más recientes</option>
+    </select>
+    <button
+      id="btn-filter-installed"
+      type="button"
+      class="btn-secondary"
+      class:active-filter={onlyInstalled}
+      aria-pressed={onlyInstalled}
+      onclick={() => (onlyInstalled = !onlyInstalled)}
+    >
+      {onlyInstalled ? "✓ Solo activos" : "Solo activos"}
+    </button>
     <button id="btn-modrinth-search" type="submit" class="btn-secondary" disabled={loading}>
       {loading ? "Buscando..." : "Buscar"}
     </button>
   </form>
 
   <div class="mods-list">
-    {#each items as mod (mod.projectId)}
-      {@const installed = isInstalled(mod.slug)}
-      <article class="mod-row surface-card">
-        <div class="mod-icon-wrap">
-          {#if mod.iconUrl}
-            <img src={mod.iconUrl} alt={mod.title} class="mod-icon" loading="lazy" />
-          {:else}
-            <div class="mod-fallback mono">{mod.title.slice(0, 2).toUpperCase()}</div>
-          {/if}
-        </div>
-
-        <div class="mod-main">
-          <div class="mod-title-line">
-            <h3>{mod.title}</h3>
-            <span class="mod-author">por {mod.author}</span>
-            {#if mod.recommendedCore}
-              <span class="badge badge-emerald">Esencial FPS</span>
+    {#if errorMsg}
+      <div class="surface-card" style="padding:18px;color:hsl(4,85%,72%);font-size:0.86rem;">
+        No se pudo consultar Modrinth: {errorMsg}
+      </div>
+    {:else if loading && visibleItems.length === 0}
+      <div class="surface-card" style="padding:22px;color:var(--text-muted);font-size:0.86rem;">
+        Cargando catálogo de Modrinth...
+      </div>
+    {:else if visibleItems.length === 0}
+      <div class="surface-card" style="padding:22px;color:var(--text-muted);font-size:0.86rem;">
+        {onlyInstalled
+          ? "No hay elementos activos que coincidan con esta búsqueda."
+          : "No se encontraron resultados para esta búsqueda o versión."}
+      </div>
+    {:else}
+      {#each visibleItems as mod (mod.projectId)}
+        {@const installed = isInstalled(mod.slug)}
+        <article class="mod-row surface-card">
+          <div class="mod-icon-wrap">
+            {#if mod.iconUrl && !failedIcons[mod.projectId]}
+              <img
+                src={mod.iconUrl}
+                alt={mod.title}
+                class="mod-icon"
+                loading="lazy"
+                onerror={() => (failedIcons = { ...failedIcons, [mod.projectId]: true })}
+              />
+            {:else}
+              <div class="mod-fallback mono">{mod.title.slice(0, 2).toUpperCase()}</div>
             {/if}
           </div>
-          <p class="mod-desc">{mod.description}</p>
-        </div>
 
-        <div class="mod-actions">
-          <span class="downloads mono">{formatDownloads(mod.downloads)} descargas</span>
+          <div class="mod-main">
+            <div class="mod-title-line">
+              <h3>{mod.title}</h3>
+              <span class="mod-author">por {mod.author}</span>
+              {#if mod.recommendedCore}
+                <span class="badge badge-emerald">Esencial FPS</span>
+              {/if}
+            </div>
+            <p class="mod-desc">{mod.description}</p>
+          </div>
+
+          <div class="mod-actions">
+            <span class="downloads mono">{formatDownloads(mod.downloads)} descargas</span>
+            <button
+              id="btn-toggle-mod-{mod.slug}"
+              type="button"
+              class={installed ? "btn-installed" : "btn-secondary"}
+              onclick={() => toggleItem(mod.slug)}
+            >
+              {installed ? "✓ Activo" : "+ Añadir"}
+            </button>
+          </div>
+        </article>
+      {/each}
+
+      {#if hasMore && !onlyInstalled}
+        <div style="display:flex;justify-content:center;padding:6px 0;">
           <button
-            id="btn-toggle-mod-{mod.slug}"
+            id="btn-modrinth-load-more"
             type="button"
-            class={installed ? "btn-installed" : "btn-secondary"}
-            onclick={() => toggleItem(mod.slug)}
+            class="btn-secondary"
+            disabled={loadingMore}
+            onclick={() => void runSearch(true)}
           >
-            {installed ? "✓ Activo" : "+ Añadir"}
+            {loadingMore ? "Cargando..." : "Cargar más resultados"}
           </button>
         </div>
-      </article>
-    {/each}
+      {/if}
+    {/if}
   </div>
 </section>
 

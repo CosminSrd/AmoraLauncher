@@ -29,6 +29,7 @@ export interface Account {
   refreshToken?: string | null;
   expiresAt?: number | null;
   msClientId?: string | null;
+  xuid?: string | null;
 }
 
 export interface DeviceCodePrompt {
@@ -75,6 +76,7 @@ export interface PersistedState {
   activeProfileId: string;
   profiles: LauncherProfile[];
   activeAccount: Account;
+  accounts?: Account[];
   settings: LauncherSettings;
 }
 
@@ -99,8 +101,9 @@ export interface ModrinthMod {
 }
 
 export interface LogEvent {
+  id?: number;
   timestamp: string;
-  level: "INFO" | "WARN" | "CMD" | "SUCCESS" | string;
+  level: "INFO" | "WARN" | "ERROR" | "CMD" | "SUCCESS" | string;
   source: string;
   message: string;
 }

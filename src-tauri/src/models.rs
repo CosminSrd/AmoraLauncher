@@ -10,12 +10,12 @@ pub enum Modloader {
 }
 
 impl Modloader {
-    pub fn as_modrinth_loader(&self) -> &'static str {
+    pub fn as_modrinth_loader(&self) -> Option<&'static str> {
         match self {
-            Modloader::Fabric => "fabric",
-            Modloader::Vanilla => "fabric",
-            Modloader::NeoForge => "neoforge",
-            Modloader::Forge => "forge",
+            Modloader::Fabric => Some("fabric"),
+            Modloader::Vanilla => None,
+            Modloader::NeoForge => Some("neoforge"),
+            Modloader::Forge => Some("forge"),
         }
     }
 }
@@ -70,6 +70,8 @@ pub struct Account {
     pub expires_at: Option<i64>,
     #[serde(default)]
     pub ms_client_id: Option<String>,
+    #[serde(default)]
+    pub xuid: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

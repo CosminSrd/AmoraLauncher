@@ -4,21 +4,37 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use sysinfo::{Pid, ProcessesToUpdate, System};
 
+use std::sync::{Mutex, OnceLock};
+
+static TELEMETRY_SYS: OnceLock<Mutex<System>> = OnceLock::new();
+
 /// Collects real system memory, CPU, and AmoraLauncher's own minimal RAM footprint.
 pub fn collect_system_telemetry() -> SystemTelemetry {
-    let mut sys = System::new_all();
-    sys.refresh_memory();
-
     let pid = Pid::from_u32(std::process::id());
-    sys.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+    let sys_mutex = TELEMETRY_SYS.get_or_init(|| {
+        let mut s = System::new();
+        s.refresh_cpu_list(sysinfo::CpuRefreshKind::nothing());
+        s.refresh_memory();
+        s.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+        Mutex::new(s)
+    });
 
-    let total_ram_mb = (sys.total_memory() / (1024 * 1024)).max(2048);
-    let available_ram_mb = (sys.available_memory() / (1024 * 1024)).max(1024);
-    let launcher_ram_mb = sys
-        .process(pid)
-        .map(|p| p.memory() / (1024 * 1024))
-        .unwrap_or(28)
-        .max(12);
+    let (total_ram_mb, available_ram_mb, launcher_ram_mb, cpu_cores) =
+        if let Ok(mut sys) = sys_mutex.lock() {
+            sys.refresh_memory();
+            sys.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+            (
+                (sys.total_memory() / (1024 * 1024)).max(2048),
+                (sys.available_memory() / (1024 * 1024)).max(1024),
+                sys.process(pid)
+                    .map(|p| p.memory() / (1024 * 1024))
+                    .unwrap_or(28)
+                    .max(12),
+                sys.cpus().len().max(1),
+            )
+        } else {
+            (8192, 4096, 28, 4)
+        };
 
     // Sweet-spot allocation: enough for smooth chunk gen without starving the OS or causing GC pauses
     let recommended_ram_mb = if total_ram_mb <= 4096 {
@@ -36,7 +52,7 @@ pub fn collect_system_telemetry() -> SystemTelemetry {
         available_ram_mb,
         recommended_ram_mb,
         launcher_ram_mb,
-        cpu_cores: sys.cpus().len().max(1),
+        cpu_cores,
         os_name: System::name().unwrap_or_else(|| std::env::consts::OS.to_string()),
         arch: std::env::consts::ARCH.to_string(),
     }
@@ -201,6 +217,11 @@ pub fn parse_java_major(version: &str) -> u32 {
     }
 }
 
+/// Probes a specific Java executable path and returns its major version if detectable.
+pub fn probe_java_major(bin_path: &Path) -> Option<u32> {
+    probe_java_binary(bin_path, bin_path.to_string_lossy().to_string()).map(|r| r.major)
+}
+
 /// Builds ultra-tuned JVM garbage collection and memory arguments tailored to RAM, Java version, and preset.
 pub fn build_optimized_jvm_flags(
     allocated_ram_mb: u64,
@@ -220,10 +241,13 @@ pub fn build_optimized_jvm_flags(
             }
         ),
         "-XX:+UnlockExperimentalVMOptions".to_string(),
-        "-XX:+AlwaysPreTouch".to_string(),
         "-XX:+DisableExplicitGC".to_string(),
         "-Dfml.ignorePatchDiscrepancies=true".to_string(),
     ];
+
+    if *preset != OptimizationPreset::LowResource && jvm_mode != "low_ram" {
+        flags.push("-XX:+AlwaysPreTouch".to_string());
+    }
 
     let use_zgc = jvm_mode == "zgc"
         || (jvm_mode == "auto_optimized"
@@ -232,12 +256,14 @@ pub fn build_optimized_jvm_flags(
             && *preset == OptimizationPreset::Turbo);
 
     if use_zgc {
-        // Java 21+ Generational ZGC: sub-millisecond frame-time spikes
-        flags.extend([
-            "-XX:+UseZGC".to_string(),
-            "-XX:+ZGenerational".to_string(),
-        ]);
-    } else if *preset == OptimizationPreset::LowResource || jvm_mode == "low_ram" {
+        // Generational ZGC is default in JDK 24+ and -XX:+ZGenerational was removed in JDK 24/25.
+        flags.push("-XX:+UseZGC".to_string());
+        if (21..24).contains(&java_major) {
+            flags.push("-XX:+ZGenerational".to_string());
+        }
+    } else if (*preset == OptimizationPreset::LowResource || jvm_mode == "low_ram")
+        && jvm_mode != "aikar_g1gc"
+    {
         // Minimal overhead G1GC for tight memory machines
         flags.extend([
             "-XX:+UseG1GC".to_string(),

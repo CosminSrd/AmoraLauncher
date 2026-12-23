@@ -110,6 +110,8 @@ pub async fn search_modrinth_projects(
     mc_version: &str,
     loader: &Modloader,
     project_type: &str,
+    sort_index: Option<&str>,
+    offset: Option<u32>,
 ) -> Vec<ModrinthMod> {
     let ptype = match project_type {
         "shader" => "shader",
@@ -117,33 +119,36 @@ pub async fn search_modrinth_projects(
         _ => "mod",
     };
 
-    let facets = match ptype {
-        "mod" => {
-            let loader_slug = loader.as_modrinth_loader();
-            format!(
-                "[[\"project_type:mod\"],[\"versions:{}\"],[\"categories:{}\"]]",
-                mc_version, loader_slug
-            )
-        }
-        "shader" => format!("[[\"project_type:shader\"],[\"versions:{}\"]]", mc_version),
-        _ => format!(
-            "[[\"project_type:resourcepack\"],[\"versions:{}\"]]",
-            mc_version
-        ),
+    let index = match sort_index.unwrap_or("downloads") {
+        "relevance" | "follows" | "newest" | "updated" => sort_index.unwrap_or("downloads"),
+        _ => "downloads",
     };
+    let offset_str = offset.unwrap_or(0).to_string();
+
+    let mut facet_groups: Vec<Vec<String>> = vec![
+        vec![format!("project_type:{}", ptype)],
+        vec![format!("versions:{}", mc_version)],
+    ];
+    if ptype == "mod" {
+        if let Some(loader_slug) = loader.as_modrinth_loader() {
+            facet_groups.push(vec![format!("categories:{}", loader_slug)]);
+        }
+    }
+    let facets = serde_json::to_string(&facet_groups).unwrap_or_else(|_| "[]".to_string());
 
     let req = client
         .get("https://api.modrinth.com/v2/search")
         .query(&[
             ("query", query.trim()),
             ("facets", facets.as_str()),
-            ("index", "downloads"),
+            ("index", index),
+            ("offset", offset_str.as_str()),
             ("limit", "18"),
         ]);
 
     if let Ok(resp) = req.send().await {
-        if let Ok(parsed) = resp.json::<ModrinthSearchResponse>().await {
-            if !parsed.hits.is_empty() {
+        if resp.status().is_success() {
+            if let Ok(parsed) = resp.json::<ModrinthSearchResponse>().await {
                 return parsed
                     .hits
                     .into_iter()

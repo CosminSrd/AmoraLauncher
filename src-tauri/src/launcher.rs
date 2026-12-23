@@ -1,5 +1,5 @@
 use crate::auth::{create_offline_account, refresh_microsoft_account_if_needed};
-use crate::crash::analyze_minecraft_crash;
+use crate::crash::analyze_minecraft_crash_since;
 use crate::minecraft::prepare_full_minecraft_launch;
 use crate::models::{
     Account, LaunchPreview, LaunchProgressEvent, LauncherProfile, LauncherSettings, LogEvent,
@@ -8,8 +8,11 @@ use crate::models::{
 use crate::system::{build_optimized_jvm_flags, detect_java_runtimes, required_java_for_mc};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command as AsyncCommand;
@@ -21,6 +24,8 @@ pub struct PersistedState {
     pub active_profile_id: String,
     pub profiles: Vec<LauncherProfile>,
     pub active_account: Account,
+    #[serde(default)]
+    pub accounts: Vec<Account>,
     pub settings: LauncherSettings,
 }
 
@@ -35,6 +40,7 @@ impl Default for PersistedState {
             refresh_token: None,
             expires_at: None,
             ms_client_id: None,
+            xuid: None,
         });
 
         let profiles = vec![
@@ -88,6 +94,7 @@ impl Default for PersistedState {
         Self {
             active_profile_id: "opt-1.21.4".into(),
             profiles,
+            accounts: vec![default_account.clone()],
             active_account: default_account,
             settings: LauncherSettings {
                 close_on_launch: false,
@@ -97,10 +104,40 @@ impl Default for PersistedState {
     }
 }
 
+pub fn upsert_saved_account(state: &mut PersistedState, account: Account) {
+    if let Some(existing) = state.accounts.iter_mut().find(|a| a.id == account.id) {
+        *existing = account.clone();
+    } else {
+        state.accounts.insert(0, account.clone());
+    }
+    state.active_account = account;
+}
+
+pub fn sanitize_profile_id(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '.')
+        .collect();
+    let trimmed = cleaned.trim_matches('.').to_string();
+    if trimmed.is_empty() {
+        "default-instance".to_string()
+    } else {
+        trimmed
+    }
+}
+
+pub fn resolve_instance_dir(data_dir: &Path, profile_id: &str) -> PathBuf {
+    data_dir.join("instances").join(sanitize_profile_id(profile_id))
+}
+
 pub struct AppState {
     pub inner: Mutex<PersistedState>,
     pub http: reqwest::Client,
     pub data_dir: PathBuf,
+    pub is_launching: Arc<AtomicBool>,
+    pub launch_cancel_flag: Arc<AtomicBool>,
+    pub active_game_pid: Arc<Mutex<Option<u32>>>,
+    pub msa_cancel_flag: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl AppState {
@@ -114,10 +151,27 @@ impl AppState {
         let _ = std::fs::create_dir_all(base_dir.join("instances"));
 
         let state_file = base_dir.join("state.json");
-        let mut loaded = std::fs::read_to_string(&state_file)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<PersistedState>(&raw).ok())
-            .unwrap_or_default();
+        let mut loaded = match std::fs::read_to_string(&state_file) {
+            Ok(raw) => match serde_json::from_str::<PersistedState>(&raw) {
+                Ok(parsed) => parsed,
+                Err(_) => {
+                    let backup = base_dir.join("state.json.bak");
+                    let _ = std::fs::copy(&state_file, backup);
+                    PersistedState::default()
+                }
+            },
+            Err(_) => PersistedState::default(),
+        };
+
+        if loaded.accounts.is_empty() {
+            loaded.accounts.push(loaded.active_account.clone());
+        } else if !loaded
+            .accounts
+            .iter()
+            .any(|a| a.id == loaded.active_account.id)
+        {
+            loaded.accounts.insert(0, loaded.active_account.clone());
+        }
 
         for prof in &mut loaded.profiles {
             if prof.loader_version.as_deref() == Some("0.16.10") {
@@ -136,23 +190,33 @@ impl AppState {
             inner: Mutex::new(loaded),
             http,
             data_dir: base_dir,
+            is_launching: Arc::new(AtomicBool::new(false)),
+            launch_cancel_flag: Arc::new(AtomicBool::new(false)),
+            active_game_pid: Arc::new(Mutex::new(None)),
+            msa_cancel_flag: Mutex::new(None),
         }
     }
 
     pub fn save(&self) -> Result<(), String> {
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| "Error bloqueando estado del launcher".to_string())?;
-        let serialized = serde_json::to_string_pretty(&*guard)
-            .map_err(|e| format!("Error serializando configuración: {}", e))?;
-        std::fs::write(self.data_dir.join("state.json"), serialized)
+        let serialized = {
+            let guard = self
+                .inner
+                .lock()
+                .map_err(|_| "Error bloqueando estado del launcher".to_string())?;
+            serde_json::to_string_pretty(&*guard)
+                .map_err(|e| format!("Error serializando configuración: {}", e))?
+        };
+        let state_path = self.data_dir.join("state.json");
+        let tmp_path = self.data_dir.join("state.json.tmp");
+        std::fs::write(&tmp_path, serialized)
+            .map_err(|e| format!("Error escribiendo state.json.tmp: {}", e))?;
+        std::fs::rename(&tmp_path, &state_path)
             .map_err(|e| format!("Error guardando state.json: {}", e))
     }
 }
 
 pub fn build_launch_preview(
-    data_dir: &PathBuf,
+    data_dir: &Path,
     profile: &LauncherProfile,
     account: &Account,
     settings: &LauncherSettings,
@@ -179,7 +243,7 @@ pub fn build_launch_preview(
         .map(|r| r.major)
         .unwrap_or(required_java);
 
-    let instance_dir = data_dir.join("instances").join(&profile.id);
+    let instance_dir = resolve_instance_dir(data_dir, &profile.id);
     let jvm_args = build_optimized_jvm_flags(
         settings.allocated_ram_mb,
         detected_major,
@@ -195,6 +259,12 @@ pub fn build_launch_preview(
         Modloader::Vanilla => "net.minecraft.client.main.Main",
     };
 
+    let redacted_token = if account.access_token.is_some() {
+        "***".to_string()
+    } else {
+        "0".to_string()
+    };
+
     let game_args = vec![
         main_class.to_string(),
         "--username".to_string(),
@@ -208,10 +278,7 @@ pub fn build_launch_preview(
         "--uuid".to_string(),
         account.uuid.clone(),
         "--accessToken".to_string(),
-        account
-            .access_token
-            .clone()
-            .unwrap_or_else(|| "0".to_string()),
+        redacted_token,
         "--userType".to_string(),
         match account.kind {
             crate::models::AccountKind::Microsoft => "msa".to_string(),
@@ -247,6 +314,19 @@ fn emit_progress(app: &AppHandle, stage: impl Into<String>, percent: u8, active:
     let _ = app.emit("amora://progress", event);
 }
 
+struct LaunchFlagGuard {
+    launch_flag: Arc<AtomicBool>,
+    pid_slot: Arc<Mutex<Option<u32>>>,
+}
+impl Drop for LaunchFlagGuard {
+    fn drop(&mut self) {
+        self.launch_flag.store(false, Ordering::SeqCst);
+        if let Ok(mut guard) = self.pid_slot.lock() {
+            *guard = None;
+        }
+    }
+}
+
 /// Runs the real asynchronous download + verification pipeline, refreshes Microsoft token if needed,
 /// launches Minecraft, restores the window on exit, and runs the Spanish Crash Analyzer on non-zero exit.
 pub async fn run_launch_pipeline(
@@ -256,21 +336,41 @@ pub async fn run_launch_pipeline(
     profile: LauncherProfile,
     mut account: Account,
     settings: LauncherSettings,
+    launch_flag: Arc<AtomicBool>,
+    cancel_flag: Arc<AtomicBool>,
+    active_game_pid: Arc<Mutex<Option<u32>>>,
 ) {
+    let _guard = LaunchFlagGuard {
+        launch_flag,
+        pid_slot: Arc::clone(&active_game_pid),
+    };
+    cancel_flag.store(false, Ordering::SeqCst);
+
     // Silent Microsoft token refresh before launching
-    if let Ok(Some(refreshed)) = refresh_microsoft_account_if_needed(&http, &account).await {
-        emit_log(
-            &app,
-            "INFO",
-            "Auth",
-            format!("Token Microsoft renovado automáticamente para {}", refreshed.username),
-        );
-        account = refreshed.clone();
-        if let Some(state) = app.try_state::<AppState>() {
-            if let Ok(mut guard) = state.inner.lock() {
-                guard.active_account = refreshed;
+    match refresh_microsoft_account_if_needed(&http, &account).await {
+        Ok(Some(refreshed)) => {
+            emit_log(
+                &app,
+                "INFO",
+                "Auth",
+                format!(
+                    "Token Microsoft renovado automáticamente para {}",
+                    refreshed.username
+                ),
+            );
+            account = refreshed.clone();
+            if let Some(state) = app.try_state::<AppState>() {
+                if let Ok(mut guard) = state.inner.lock() {
+                    upsert_saved_account(&mut guard, refreshed);
+                }
+                let _ = state.save();
             }
-            let _ = state.save();
+        }
+        Ok(None) => {}
+        Err(err) => {
+            emit_log(&app, "ERROR", "Auth", err.clone());
+            emit_progress(&app, "Sesión Microsoft expirada", 0, false);
+            return;
         }
     }
 
@@ -291,6 +391,7 @@ pub async fn run_launch_pipeline(
         &profile,
         &account,
         &settings,
+        Some(Arc::clone(&cancel_flag)),
         move |stage_msg, pct| {
             emit_progress(&app_for_stage, stage_msg, pct, true);
         },
@@ -300,7 +401,12 @@ pub async fn run_launch_pipeline(
     let prepared = match prepared_res {
         Ok(p) => p,
         Err(err) => {
-            emit_log(&app, "WARN", "Downloader", format!("Error preparando juego: {}", err));
+            emit_log(
+                &app,
+                "ERROR",
+                "Downloader",
+                format!("Error preparando juego: {}", err),
+            );
             emit_progress(&app, "Error en descarga", 0, false);
             return;
         }
@@ -337,8 +443,13 @@ pub async fn run_launch_pipeline(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 
+    let launch_started_at = SystemTime::now();
+
     match cmd.spawn() {
         Ok(mut child) => {
+            if let Ok(mut pid_guard) = active_game_pid.lock() {
+                *pid_guard = child.id();
+            }
             emit_log(
                 &app,
                 "SUCCESS",
@@ -350,8 +461,14 @@ pub async fn run_launch_pipeline(
                 ),
             );
             emit_progress(&app, "Minecraft en ejecución", 100, false);
+            let _ = app.emit("amora://game-running", true);
 
-            let captured_logs = Arc::new(Mutex::new(Vec::<String>::with_capacity(256)));
+            if settings.close_on_launch {
+                app.exit(0);
+                return;
+            }
+
+            let captured_logs = Arc::new(Mutex::new(VecDeque::<String>::with_capacity(256)));
 
             let stdout_task = child.stdout.take().map(|stdout| {
                 let app_out = app.clone();
@@ -360,10 +477,10 @@ pub async fn run_launch_pipeline(
                     let mut lines = BufReader::new(stdout).lines();
                     while let Ok(Some(line)) = lines.next_line().await {
                         if let Ok(mut guard) = buf.lock() {
-                            if guard.len() > 600 {
-                                guard.remove(0);
+                            if guard.len() >= 600 {
+                                guard.pop_front();
                             }
-                            guard.push(line.clone());
+                            guard.push_back(line.clone());
                         }
                         emit_log(&app_out, "INFO", "Minecraft", line);
                     }
@@ -377,10 +494,10 @@ pub async fn run_launch_pipeline(
                     let mut lines = BufReader::new(stderr).lines();
                     while let Ok(Some(line)) = lines.next_line().await {
                         if let Ok(mut guard) = buf.lock() {
-                            if guard.len() > 600 {
-                                guard.remove(0);
+                            if guard.len() >= 600 {
+                                guard.pop_front();
                             }
-                            guard.push(line.clone());
+                            guard.push_back(line.clone());
                         }
                         emit_log(&app_err, "WARN", "MinecraftErr", line);
                     }
@@ -400,6 +517,7 @@ pub async fn run_launch_pipeline(
             };
 
             let wait_result = child.wait().await;
+            let _ = app.emit("amora://game-running", false);
 
             // Let stdout/stderr readers flush final lines before crash analysis
             if let Some(t) = stdout_task {
@@ -429,15 +547,19 @@ pub async fn run_launch_pipeline(
                 Ok(status) => {
                     let code = status.code().unwrap_or(0);
                     if !status.success() {
-                        let snapshot = captured_logs
+                        let snapshot: Vec<String> = captured_logs
                             .lock()
-                            .map(|g| g.clone())
+                            .map(|g| g.iter().cloned().collect())
                             .unwrap_or_default();
-                        let report =
-                            analyze_minecraft_crash(code, &snapshot, &prepared.instance_dir);
+                        let report = analyze_minecraft_crash_since(
+                            code,
+                            &snapshot,
+                            &prepared.instance_dir,
+                            Some(launch_started_at),
+                        );
                         emit_log(
                             &app,
-                            "WARN",
+                            "ERROR",
                             "CrashAnalyzer",
                             format!("{} — {}", report.title, report.suggestion),
                         );
@@ -454,7 +576,7 @@ pub async fn run_launch_pipeline(
                 Err(e) => {
                     emit_log(
                         &app,
-                        "WARN",
+                        "ERROR",
                         "AmoraCore",
                         format!("Error esperando al proceso de Minecraft: {}", e),
                     );
@@ -464,7 +586,7 @@ pub async fn run_launch_pipeline(
         Err(err) => {
             emit_log(
                 &app,
-                "WARN",
+                "ERROR",
                 "JavaVM",
                 format!("Fallo al ejecutar '{}': {}", prepared.java_bin, err),
             );

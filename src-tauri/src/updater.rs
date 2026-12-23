@@ -25,37 +25,47 @@ struct GhAsset {
     digest: Option<String>,
 }
 
-/// Removes any leftover `.old.exe` binary created during a previous in-place self-update.
+/// Removes any leftover updater artifacts created during a previous in-place self-update.
 pub fn cleanup_old_executable() {
     if let Ok(exe) = std::env::current_exe() {
-        let old_path = exe.with_extension("old.exe");
-        if old_path.exists() {
-            let _ = std::fs::remove_file(old_path);
+        for ext in ["old.exe", "new.exe", "write_check.tmp"] {
+            let leftover = exe.with_extension(ext);
+            if leftover.exists() {
+                let _ = std::fs::remove_file(leftover);
+            }
         }
     }
 }
 
-fn parse_semver_tuple(ver: &str) -> (u32, u32, u32) {
+fn parse_semver(ver: &str) -> ((u32, u32, u32), bool) {
     let trimmed = ver.trim().trim_start_matches('v').trim_start_matches('V');
-    let core = trimmed.split('-').next().unwrap_or(trimmed);
+    let mut parts = trimmed.splitn(2, '-');
+    let core = parts.next().unwrap_or(trimmed);
+    let is_stable = parts.next().is_none();
     let mut nums = core.split('.').map(|s| s.parse::<u32>().unwrap_or(0));
     (
-        nums.next().unwrap_or(0),
-        nums.next().unwrap_or(0),
-        nums.next().unwrap_or(0),
+        (
+            nums.next().unwrap_or(0),
+            nums.next().unwrap_or(0),
+            nums.next().unwrap_or(0),
+        ),
+        is_stable,
     )
 }
 
-/// Compares semantic versions (`remote > current`).
+/// Compares semantic versions (`remote > current`), treating stable releases as newer than pre-releases of the same tuple.
 pub fn is_newer_version(current: &str, remote: &str) -> bool {
-    parse_semver_tuple(remote) > parse_semver_tuple(current)
+    parse_semver(remote) > parse_semver(current)
 }
 
 fn extract_sha256(digest_field: Option<&str>) -> Option<String> {
-    let raw = digest_field?;
-    raw.strip_prefix("sha256:")
-        .map(|s| s.to_string())
-        .or_else(|| Some(raw.to_string()))
+    let raw = digest_field?.trim();
+    let hex = raw.strip_prefix("sha256:")?;
+    if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(hex.to_ascii_lowercase())
+    } else {
+        None
+    }
 }
 
 pub async fn check_github_update(client: &reqwest::Client) -> Result<UpdateInfo, String> {
@@ -141,6 +151,13 @@ async fn download_verified_binary(
     dest: &Path,
     expected_sha256: Option<&str>,
 ) -> Result<(), String> {
+    let Some(expected) = expected_sha256.filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())) else {
+        return Err(
+            "La release no incluye un digest SHA-256 válido; por seguridad se canceló la auto-actualización."
+                .to_string(),
+        );
+    };
+
     let resp = client
         .get(url)
         .send()
@@ -162,39 +179,46 @@ async fn download_verified_binary(
     let mut stream = resp.bytes_stream();
     let mut last_pct = 0u8;
 
-    while let Some(chunk_res) = stream.next().await {
-        let chunk = chunk_res.map_err(|e| format!("Corte de red en actualización: {}", e))?;
-        hasher.update(&chunk);
-        file.write_all(&chunk)
+    let stream_res: Result<(), String> = async {
+        while let Some(chunk_res) = stream.next().await {
+            let chunk = chunk_res.map_err(|e| format!("Corte de red en actualización: {}", e))?;
+            hasher.update(&chunk);
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("Error guardando actualización: {}", e))?;
+            downloaded += chunk.len() as u64;
+            let pct = (10 + (downloaded * 80 / total_bytes)).min(92) as u8;
+            if pct >= last_pct + 4 {
+                last_pct = pct;
+                emit_update_progress(
+                    app,
+                    format!("Descargando actualización ({}%)...", pct),
+                    pct,
+                    true,
+                );
+            }
+        }
+        file.flush()
             .await
-            .map_err(|e| format!("Error guardando actualización: {}", e))?;
-        downloaded += chunk.len() as u64;
-        let pct = (10 + (downloaded * 80 / total_bytes)).min(92) as u8;
-        if pct >= last_pct + 4 {
-            last_pct = pct;
-            emit_update_progress(
-                app,
-                format!("Descargando actualización ({}%)...", pct),
-                pct,
-                true,
-            );
-        }
+            .map_err(|e| format!("Error cerrando buffer de actualización: {}", e))?;
+        Ok(())
     }
-    file.flush()
-        .await
-        .map_err(|e| format!("Error cerrando buffer de actualización: {}", e))?;
-    drop(file);
+    .await;
 
-    if let Some(expected) = expected_sha256.filter(|s| !s.is_empty()) {
-        emit_update_progress(app, "Verificando firma SHA-256...", 95, true);
-        let actual = format!("{:x}", hasher.finalize());
-        if !actual.eq_ignore_ascii_case(expected) {
-            let _ = tokio::fs::remove_file(dest).await;
-            return Err(format!(
-                "Verificación SHA-256 fallida (esperado {}, recibido {})",
-                expected, actual
-            ));
-        }
+    drop(file);
+    if let Err(err) = stream_res {
+        let _ = tokio::fs::remove_file(dest).await;
+        return Err(err);
+    }
+
+    emit_update_progress(app, "Verificando firma SHA-256...", 95, true);
+    let actual = format!("{:x}", hasher.finalize());
+    if !actual.eq_ignore_ascii_case(expected) {
+        let _ = tokio::fs::remove_file(dest).await;
+        return Err(format!(
+            "Verificación SHA-256 fallida (esperado {}, recibido {})",
+            expected, actual
+        ));
     }
 
     Ok(())
@@ -263,7 +287,12 @@ pub async fn apply_self_update(
                 return Err(format!("Error activando el nuevo ejecutable: {}", e));
             }
 
-            let _ = Command::new(&current_exe).spawn();
+            if let Err(e) = Command::new(&current_exe).spawn() {
+                return Err(format!(
+                    "Actualización aplicada, pero no se pudo reiniciar automáticamente: {}",
+                    e
+                ));
+            }
             app.exit(0);
             return Ok(());
         }
@@ -272,8 +301,9 @@ pub async fn apply_self_update(
     // Strategy B: Protected directory (e.g. C:\Program Files) -> download and run Setup installer
     if let Some(ref setup_url) = info.setup_url {
         let temp_setup = std::env::temp_dir().join(format!(
-            "AmoraLauncher-Update-{}.exe",
-            info.latest_version
+            "AmoraLauncher-Update-{}-{}.exe",
+            info.latest_version,
+            std::process::id()
         ));
 
         download_verified_binary(

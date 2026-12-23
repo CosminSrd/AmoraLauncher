@@ -2,7 +2,7 @@ use crate::downloader::{
     download_parallel, ensure_java_runtime, extract_natives_jar, DownloadItem,
 };
 use crate::models::{Account, AccountKind, LauncherProfile, LauncherSettings, Modloader};
-use crate::system::{build_optimized_jvm_flags, parse_java_major, required_java_for_mc};
+use crate::system::{build_optimized_jvm_flags, probe_java_major, required_java_for_mc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -77,6 +77,8 @@ struct MojangDownloads {
 struct MojangArtifact {
     path: Option<String>,
     sha1: Option<String>,
+    #[serde(default)]
+    size: Option<u64>,
     url: String,
 }
 
@@ -116,6 +118,8 @@ struct AssetIndexFile {
 #[derive(Deserialize)]
 struct AssetObject {
     hash: String,
+    #[serde(default)]
+    size: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -270,9 +274,12 @@ async fn fetch_or_load_vanilla_json(
             url: entry.url,
             dest: json_path.clone(),
             sha1: entry.sha1,
+            sha256: None,
+            expected_size: None,
         }],
         2,
-        |_, _| {},
+        None,
+        |_, _, _| {},
     )
     .await?;
 
@@ -334,9 +341,12 @@ async fn fetch_or_load_fabric_json(
             url: profile_url,
             dest: cache_path.clone(),
             sha1: None,
+            sha256: None,
+            expected_size: None,
         }],
         2,
-        |_, _| {},
+        None,
+        |_, _, _| {},
     )
     .await?;
 
@@ -485,9 +495,12 @@ where
             url: installer_url,
             dest: installer_jar.clone(),
             sha1: None,
+            sha256: None,
+            expected_size: None,
         }],
         2,
-        |_, _| {},
+        None,
+        |_, _, _| {},
     )
     .await?;
 
@@ -544,6 +557,14 @@ where
         .map_err(|e| format!("JSON generado por {} inválido: {}", version_id, e))
 }
 
+fn sanitize_filename(raw: &str) -> Option<String> {
+    Path::new(raw)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+        .map(str::to_string)
+}
+
 fn find_installed_loader_json(
     data_dir: &Path,
     mc_version: &str,
@@ -557,9 +578,7 @@ fn find_installed_loader_json(
     let entries = std::fs::read_dir(data_dir.join("versions")).ok()?;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.to_lowercase().contains(keyword)
-            && (name.contains(mc_version) || *loader == Modloader::NeoForge)
-        {
+        if name.to_lowercase().contains(keyword) && name.contains(mc_version) {
             let candidate = entry.path().join(format!("{}.json", name));
             if candidate.exists() {
                 return Some(candidate);
@@ -571,8 +590,26 @@ fn find_installed_loader_json(
 
 #[derive(Deserialize)]
 struct ModrinthVersionResp {
+    #[serde(default)]
+    version_type: Option<String>,
     files: Vec<ModrinthFile>,
     dependencies: Vec<ModrinthDep>,
+}
+
+fn pick_best_modrinth_version(versions: Vec<ModrinthVersionResp>) -> Option<ModrinthVersionResp> {
+    if versions.is_empty() {
+        return None;
+    }
+    let idx = versions
+        .iter()
+        .position(|v| v.version_type.as_deref() == Some("release"))
+        .or_else(|| {
+            versions
+                .iter()
+                .position(|v| v.version_type.as_deref() == Some("beta"))
+        })
+        .unwrap_or(0);
+    versions.into_iter().nth(idx)
 }
 
 #[derive(Deserialize)]
@@ -580,6 +617,7 @@ struct ModrinthFile {
     url: String,
     filename: String,
     primary: bool,
+    size: Option<u64>,
     hashes: ModrinthHashes,
 }
 
@@ -594,27 +632,56 @@ struct ModrinthDep {
     dependency_type: String,
 }
 
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct ManagedFilesManifest {
+    #[serde(default)]
+    mods: Vec<String>,
+    #[serde(default)]
+    shaders: Vec<String>,
+    #[serde(default)]
+    resourcepacks: Vec<String>,
+}
+
+async fn sync_managed_dir(dir: &Path, previous: &[String], active: &[String]) {
+    let active_set: HashSet<String> = active.iter().map(|s| s.to_ascii_lowercase()).collect();
+    for old in previous {
+        if !active_set.contains(&old.to_ascii_lowercase()) {
+            if let Some(safe) = sanitize_filename(old) {
+                let target = dir.join(safe);
+                if target.is_file() {
+                    let _ = tokio::fs::remove_file(target).await;
+                }
+            }
+        }
+    }
+}
+
 async fn collect_modrinth_downloads(
     client: &reqwest::Client,
     mods_dir: &Path,
     mc_version: &str,
     loader: &Modloader,
     slugs: &[String],
-) -> Vec<DownloadItem> {
-    if *loader == Modloader::Vanilla || slugs.is_empty() {
-        return Vec::new();
+) -> (Vec<DownloadItem>, Vec<String>) {
+    let Some(loader_str) = loader.as_modrinth_loader() else {
+        return (Vec::new(), Vec::new());
+    };
+    if slugs.is_empty() {
+        return (Vec::new(), Vec::new());
     }
 
-    let loader_str = loader.as_modrinth_loader();
     let loaders_param = format!("[\"{}\"]", loader_str);
     let versions_param = format!("[\"{}\"]", mc_version);
 
     let mut visited = HashSet::new();
+    let mut seen_filenames = HashSet::new();
     let mut queue: Vec<String> = slugs.to_vec();
     let mut downloads = Vec::new();
+    let mut active_files = Vec::new();
 
     while let Some(project_key) = queue.pop() {
-        if !visited.insert(project_key.clone()) {
+        let normalized_key = project_key.trim().to_ascii_lowercase();
+        if normalized_key.is_empty() || !visited.insert(normalized_key) {
             continue;
         }
         let url = format!(
@@ -633,17 +700,21 @@ async fn collect_modrinth_downloads(
             continue;
         };
 
+        if !resp.status().is_success() {
+            continue;
+        }
+
         let Ok(versions) = resp.json::<Vec<ModrinthVersionResp>>().await else {
             continue;
         };
-        let Some(best) = versions.into_iter().next() else {
+        let Some(best) = pick_best_modrinth_version(versions) else {
             continue;
         };
 
         for dep in best.dependencies {
             if dep.dependency_type == "required" {
                 if let Some(pid) = dep.project_id {
-                    if !visited.contains(&pid) {
+                    if !visited.contains(&pid.to_ascii_lowercase()) {
                         queue.push(pid);
                     }
                 }
@@ -651,15 +722,22 @@ async fn collect_modrinth_downloads(
         }
 
         if let Some(file) = best.files.iter().find(|f| f.primary).or_else(|| best.files.first()) {
-            downloads.push(DownloadItem {
-                url: file.url.clone(),
-                dest: mods_dir.join(&file.filename),
-                sha1: file.hashes.sha1.clone(),
-            });
+            if let Some(safe_name) = sanitize_filename(&file.filename) {
+                if seen_filenames.insert(safe_name.to_ascii_lowercase()) {
+                    active_files.push(safe_name.clone());
+                    downloads.push(DownloadItem {
+                        url: file.url.clone(),
+                        dest: mods_dir.join(safe_name),
+                        sha1: file.hashes.sha1.clone(),
+                        sha256: None,
+                        expected_size: file.size,
+                    });
+                }
+            }
         }
     }
 
-    downloads
+    (downloads, active_files)
 }
 
 async fn collect_modrinth_pack_downloads(
@@ -667,16 +745,17 @@ async fn collect_modrinth_pack_downloads(
     dest_dir: &Path,
     mc_version: &str,
     slugs: &[String],
-) -> Vec<DownloadItem> {
+) -> (Vec<DownloadItem>, Vec<String>) {
     if slugs.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let versions_param = format!("[\"{}\"]", mc_version);
     let mut downloads = Vec::new();
+    let mut seen_filenames = HashSet::new();
+    let mut active_files = Vec::new();
 
     for slug in slugs {
         let url = format!("https://api.modrinth.com/v2/project/{}/version", slug);
-        // Try exact MC version first, then fallback to latest version (many shaders work across MC versions)
         let versions = match client
             .get(&url)
             .query(&[("game_versions", versions_param.as_str())])
@@ -684,36 +763,47 @@ async fn collect_modrinth_pack_downloads(
             .await
             .ok()
         {
-            Some(resp) => resp
+            Some(resp) if resp.status().is_success() => resp
                 .json::<Vec<ModrinthVersionResp>>()
                 .await
                 .unwrap_or_default(),
-            None => Vec::new(),
+            _ => Vec::new(),
         };
 
-        let best = if let Some(v) = versions.into_iter().next() {
+        let best = if let Some(v) = pick_best_modrinth_version(versions) {
             Some(v)
         } else if let Ok(resp) = client.get(&url).send().await {
-            resp.json::<Vec<ModrinthVersionResp>>()
-                .await
-                .ok()
-                .and_then(|v| v.into_iter().next())
+            if resp.status().is_success() {
+                resp.json::<Vec<ModrinthVersionResp>>()
+                    .await
+                    .ok()
+                    .and_then(pick_best_modrinth_version)
+            } else {
+                None
+            }
         } else {
             None
         };
 
         if let Some(ver) = best {
             if let Some(file) = ver.files.iter().find(|f| f.primary).or_else(|| ver.files.first()) {
-                downloads.push(DownloadItem {
-                    url: file.url.clone(),
-                    dest: dest_dir.join(&file.filename),
-                    sha1: file.hashes.sha1.clone(),
-                });
+                if let Some(safe_name) = sanitize_filename(&file.filename) {
+                    if seen_filenames.insert(safe_name.to_ascii_lowercase()) {
+                        active_files.push(safe_name.clone());
+                        downloads.push(DownloadItem {
+                            url: file.url.clone(),
+                            dest: dest_dir.join(safe_name),
+                            sha1: file.hashes.sha1.clone(),
+                            sha256: None,
+                            expected_size: file.size,
+                        });
+                    }
+                }
             }
         }
     }
 
-    downloads
+    (downloads, active_files)
 }
 
 fn expand_argument_values(values: &[Value], vars: &HashMap<&str, String>) -> Vec<String> {
@@ -770,6 +860,7 @@ pub async fn prepare_full_minecraft_launch<F>(
     profile: &LauncherProfile,
     account: &Account,
     settings: &LauncherSettings,
+    cancel_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     on_stage: F,
 ) -> Result<PreparedLaunch, String>
 where
@@ -778,7 +869,7 @@ where
     let stage = std::sync::Arc::new(on_stage);
     stage("Resolviendo manifiesto oficial de Mojang...", 8);
 
-    let instance_dir = data_dir.join("instances").join(&profile.id);
+    let instance_dir = crate::launcher::resolve_instance_dir(data_dir, &profile.id);
     let mods_dir = instance_dir.join("mods");
     let shaders_dir = instance_dir.join("shaderpacks");
     let resourcepacks_dir = instance_dir.join("resourcepacks");
@@ -851,9 +942,12 @@ where
             url: vanilla.asset_index.url.clone(),
             dest: asset_index_path.clone(),
             sha1: vanilla.asset_index.sha1.clone(),
+            sha256: None,
+            expected_size: None,
         }],
         4,
-        |_, _| {},
+        cancel_flag.clone(),
+        |_, _, _| {},
     )
     .await?;
 
@@ -902,6 +996,8 @@ where
                                 url: artifact.url.clone(),
                                 dest: dest.clone(),
                                 sha1: artifact.sha1.clone(),
+                                sha256: None,
+                                expected_size: artifact.size,
                             });
                         }
                         classpath_entries.push(dest);
@@ -922,6 +1018,8 @@ where
                         url: format!("{}/{}", base, rel),
                         dest: dest.clone(),
                         sha1: None,
+                        sha256: None,
+                        expected_size: None,
                     });
                 }
                 classpath_entries.push(dest);
@@ -951,6 +1049,8 @@ where
                             url: artifact.url.clone(),
                             dest: dest.clone(),
                             sha1: artifact.sha1.clone(),
+                            sha256: None,
+                            expected_size: artifact.size,
                         });
                         classpath_entries.push(dest);
                     }
@@ -976,6 +1076,8 @@ where
                             url: nat_art.url.clone(),
                             dest: dest.clone(),
                             sha1: nat_art.sha1.clone(),
+                            sha256: None,
+                            expected_size: nat_art.size,
                         });
                         legacy_native_jars.push(dest);
                     }
@@ -993,6 +1095,8 @@ where
                     url: format!("{}/{}", base, rel),
                     dest: dest.clone(),
                     sha1: None,
+                    sha256: None,
+                    expected_size: None,
                 });
                 classpath_entries.push(dest);
             }
@@ -1008,13 +1112,18 @@ where
         url: vanilla.downloads.client.url.clone(),
         dest: client_jar_path.clone(),
         sha1: vanilla.downloads.client.sha1.clone(),
+        sha256: None,
+        expected_size: vanilla.downloads.client.size,
     });
     classpath_entries.push(client_jar_path);
 
-    // Asset objects (deduplicated by hash)
+    // Asset objects (deduplicated by hash, fast size check skips re-hashing 3,500+ files)
     let mut seen_hashes = HashSet::new();
     for obj in asset_index.objects.values() {
         if !seen_hashes.insert(obj.hash.clone()) {
+            continue;
+        }
+        if obj.hash.len() < 2 || !obj.hash.is_ascii() {
             continue;
         }
         let prefix = &obj.hash[..2];
@@ -1026,13 +1135,23 @@ where
             ),
             dest,
             sha1: Some(obj.hash.clone()),
+            sha256: None,
+            expected_size: obj.size,
         });
     }
 
-    // Modrinth Mods, Shaders & Resource Packs
+    // Modrinth Mods, Shaders & Resource Packs + safe cleanup of removed managed files
+    let manifest_path = instance_dir.join(".amora-installed.json");
+    let prev_manifest: ManagedFilesManifest = tokio::fs::read_to_string(&manifest_path)
+        .await
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let mut next_manifest = ManagedFilesManifest::default();
+
     if profile.loader != Modloader::Vanilla && !profile.installed_mods.is_empty() {
         stage("Resolviendo mods y dependencias en Modrinth...", 32);
-        let mod_items = collect_modrinth_downloads(
+        let (mod_items, active_mods) = collect_modrinth_downloads(
             client,
             &mods_dir,
             &profile.mc_version,
@@ -1040,47 +1159,68 @@ where
             &profile.installed_mods,
         )
         .await;
+        next_manifest.mods = active_mods;
         download_queue.extend(mod_items);
     }
 
     if !profile.installed_shaders.is_empty() {
         stage("Resolviendo shaders desde Modrinth...", 34);
-        let shader_items = collect_modrinth_pack_downloads(
+        let (shader_items, active_shaders) = collect_modrinth_pack_downloads(
             client,
             &shaders_dir,
             &profile.mc_version,
             &profile.installed_shaders,
         )
         .await;
+        next_manifest.shaders = active_shaders;
         download_queue.extend(shader_items);
     }
 
     if !profile.installed_resourcepacks.is_empty() {
         stage("Resolviendo resource packs desde Modrinth...", 36);
-        let rp_items = collect_modrinth_pack_downloads(
+        let (rp_items, active_rps) = collect_modrinth_pack_downloads(
             client,
             &resourcepacks_dir,
             &profile.mc_version,
             &profile.installed_resourcepacks,
         )
         .await;
+        next_manifest.resourcepacks = active_rps;
         download_queue.extend(rp_items);
     }
 
-    // 6. Execute parallel download batch
+    sync_managed_dir(&mods_dir, &prev_manifest.mods, &next_manifest.mods).await;
+    sync_managed_dir(&shaders_dir, &prev_manifest.shaders, &next_manifest.shaders).await;
+    sync_managed_dir(
+        &resourcepacks_dir,
+        &prev_manifest.resourcepacks,
+        &next_manifest.resourcepacks,
+    )
+    .await;
+    if let Ok(serialized) = serde_json::to_string_pretty(&next_manifest) {
+        let _ = tokio::fs::write(&manifest_path, serialized).await;
+    }
+
+    // 6. Execute parallel download batch with real MB/s speed and cancellation
     stage("Verificando caché y descargando archivos en paralelo...", 38);
     let stage_for_dl = std::sync::Arc::clone(&stage);
     let dl_stats = download_parallel(
         client,
         download_queue,
         usize::from(settings.concurrent_downloads),
-        move |done, total| {
+        cancel_flag,
+        move |done, total, mb_s| {
             if total > 0 {
                 let pct = 38 + ((done * 50) / total).min(50) as u8;
-                stage_for_dl(
-                    &format!("Descargando recursos ({}/{})...", done, total),
-                    pct,
-                );
+                let msg = if mb_s >= 0.05 {
+                    format!(
+                        "Descargando recursos ({}/{} · {:.1} MB/s)...",
+                        done, total, mb_s
+                    )
+                } else {
+                    format!("Descargando recursos ({}/{})...", done, total)
+                };
+                stage_for_dl(&msg, pct);
             }
         },
     )
@@ -1131,7 +1271,10 @@ where
         account.access_token.clone().unwrap_or_else(|| "0".to_string()),
     );
     vars.insert("clientid", "0".to_string());
-    vars.insert("auth_xuid", "0".to_string());
+    vars.insert(
+        "auth_xuid",
+        account.xuid.clone().unwrap_or_else(|| "0".to_string()),
+    );
     vars.insert(
         "user_type",
         match account.kind {
@@ -1151,14 +1294,7 @@ where
     vars.insert("launcher_version", env!("CARGO_PKG_VERSION").to_string());
     vars.insert("classpath", classpath_str.clone());
 
-    let java_major_guess = {
-        let parsed = parse_java_major(&java_bin);
-        if parsed > 0 {
-            parsed
-        } else {
-            required_java
-        }
-    };
+    let java_major_guess = probe_java_major(Path::new(&java_bin)).unwrap_or(required_java);
 
     let mut full_args = build_optimized_jvm_flags(
         settings.allocated_ram_mb,

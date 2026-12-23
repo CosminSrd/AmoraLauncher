@@ -201,6 +201,7 @@ function saveBrowserState(state: PersistedState): void {
 function requiredJavaForVersion(mcVersion: string): number {
   const clean = mcVersion.split("-")[0];
   const parts = clean.split(".").map((n) => Number.parseInt(n, 10));
+  if (parts[0] >= 26) return 25;
   if (parts[0] >= 21) return 21;
   if (parts[0] === 1) {
     const minor = parts[1] ?? 21;
@@ -209,10 +210,10 @@ function requiredJavaForVersion(mcVersion: string): number {
     if (minor >= 17) return 17;
     return 8;
   }
-  return 21;
+  return 25;
 }
 
-function deterministicBrowserUuid(username: string): string {
+export function deterministicBrowserUuid(username: string): string {
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
   const input = `OfflinePlayer:${username}`;
@@ -246,11 +247,16 @@ function buildBrowserPreview(state: PersistedState, profileId?: string): LaunchP
     `-Xmx${ram}M`,
     `-Xms${profile.optimization === "low_resource" ? Math.max(512, Math.floor(ram / 2)) : ram}M`,
     "-XX:+UnlockExperimentalVMOptions",
-    "-XX:+AlwaysPreTouch",
+    ...(profile.optimization !== "low_resource" && state.settings.jvmPreset !== "low_ram"
+      ? ["-XX:+AlwaysPreTouch"]
+      : []),
     "-XX:+DisableExplicitGC",
     ...(useZgc
-      ? ["-XX:+UseZGC", "-XX:+ZGenerational"]
-      : profile.optimization === "low_resource" || state.settings.jvmPreset === "low_ram"
+      ? reqJava >= 21 && reqJava < 24
+        ? ["-XX:+UseZGC", "-XX:+ZGenerational"]
+        : ["-XX:+UseZGC"]
+      : (profile.optimization === "low_resource" || state.settings.jvmPreset === "low_ram") &&
+          state.settings.jvmPreset !== "aikar_g1gc"
         ? ["-XX:+UseG1GC", "-XX:MaxGCPauseMillis=50", "-XX:+UseStringDeduplication"]
         : [
             "-XX:+UseG1GC",
@@ -372,6 +378,8 @@ export async function searchMods(
   mcVersion: string,
   loader: Modloader,
   projectType: ModrinthProjectType = "mod",
+  sortIndex: string = "downloads",
+  offset: number = 0,
 ): Promise<ModrinthMod[]> {
   if (isTauri()) {
     return invoke<ModrinthMod[]>("search_mods", {
@@ -379,28 +387,26 @@ export async function searchMods(
       mcVersion,
       loader,
       projectType,
+      sortIndex,
+      offset,
     });
   }
   try {
-    const loaderFacet = loader === "vanilla" ? "fabric" : loader;
-    const facets =
-      projectType === "mod"
-        ? JSON.stringify([
-            ["project_type:mod"],
-            [`versions:${mcVersion}`],
-            [`categories:${loaderFacet}`],
-          ])
-        : JSON.stringify([[`project_type:${projectType}`], [`versions:${mcVersion}`]]);
+    const facetsArr: string[][] = [[`project_type:${projectType}`], [`versions:${mcVersion}`]];
+    if (projectType === "mod" && loader !== "vanilla") {
+      facetsArr.push([`categories:${loader}`]);
+    }
     const params = new URLSearchParams({
       query: query.trim(),
-      facets,
-      index: "downloads",
-      limit: "16",
+      facets: JSON.stringify(facetsArr),
+      index: sortIndex,
+      offset: String(offset),
+      limit: "18",
     });
     const res = await fetch(`https://api.modrinth.com/v2/search?${params.toString()}`);
     if (res.ok) {
       const json = await res.json();
-      if (Array.isArray(json.hits) && json.hits.length > 0) {
+      if (Array.isArray(json.hits)) {
         return json.hits.map((h: Record<string, unknown>) => ({
           projectId: String(h.project_id),
           slug: String(h.slug),
@@ -416,7 +422,10 @@ export async function searchMods(
       }
     }
   } catch {
-    // Fallback below
+    // Fallback below only on network failure
+  }
+  if (projectType !== "mod") {
+    return [];
   }
   const q = query.trim().toLowerCase();
   return q
@@ -468,15 +477,23 @@ export async function completeMicrosoftLogin(
   clientId: string,
   deviceCode: string,
   interval: number,
+  expiresIn?: number,
 ): Promise<Account> {
   if (isTauri()) {
     return invoke<Account>("complete_microsoft_login", {
       clientId,
       deviceCode,
       interval,
+      expiresIn: expiresIn ?? 600,
     });
   }
   throw new Error("El login Microsoft real requiere la aplicación de escritorio.");
+}
+
+export async function cancelMicrosoftLogin(): Promise<void> {
+  if (isTauri()) {
+    await invoke<void>("cancel_microsoft_login");
+  }
 }
 
 export async function refreshAccountSession(): Promise<Account | null> {
@@ -514,6 +531,42 @@ export async function selectActiveProfile(profileId: string): Promise<PersistedS
   state.activeProfileId = profileId;
   saveBrowserState(state);
   return state;
+}
+
+export async function deleteProfile(profileId: string): Promise<PersistedState> {
+  if (isTauri()) return invoke<PersistedState>("delete_profile", { profileId });
+  const state = loadBrowserState();
+  if (state.profiles.length <= 1) {
+    throw new Error("No puedes eliminar el último perfil.");
+  }
+  state.profiles = state.profiles.filter((p) => p.id !== profileId);
+  if (state.activeProfileId === profileId) {
+    state.activeProfileId = state.profiles[0].id;
+  }
+  saveBrowserState(state);
+  return state;
+}
+
+export async function duplicateProfile(profileId: string): Promise<PersistedState> {
+  if (isTauri()) return invoke<PersistedState>("duplicate_profile", { profileId });
+  const state = loadBrowserState();
+  const orig = state.profiles.find((p) => p.id === profileId);
+  if (!orig) throw new Error("Perfil no encontrado.");
+  const newId = `${orig.id}-copy-${Date.now() % 10000}`;
+  state.profiles.unshift({
+    ...structuredClone(orig),
+    id: newId,
+    name: `${orig.name} (Copia)`,
+    lastPlayed: null,
+  });
+  state.activeProfileId = newId;
+  saveBrowserState(state);
+  return state;
+}
+
+export async function openInstanceDir(profileId: string): Promise<string> {
+  if (isTauri()) return invoke<string>("open_instance_dir", { profileId });
+  return `~/.local/share/amora-launcher/instances/${profileId}`;
 }
 
 export async function previewLaunchCommand(profileId?: string): Promise<LaunchPreview> {
@@ -585,6 +638,45 @@ export async function checkForUpdates(): Promise<UpdateInfo> {
   };
 }
 
+export async function switchAccount(accountId: string): Promise<PersistedState> {
+  if (isTauri()) return invoke<PersistedState>("switch_account", { accountId });
+  const state = loadBrowserState();
+  const list = state.accounts?.length ? state.accounts : [state.activeAccount];
+  const found = list.find((a) => a.id === accountId);
+  if (!found) throw new Error("Cuenta no encontrada.");
+  state.accounts = list;
+  state.activeAccount = found;
+  saveBrowserState(state);
+  return state;
+}
+
+export async function removeAccount(accountId: string): Promise<PersistedState> {
+  if (isTauri()) return invoke<PersistedState>("remove_account", { accountId });
+  const state = loadBrowserState();
+  const list = state.accounts?.length ? state.accounts : [state.activeAccount];
+  if (list.length <= 1) throw new Error("Debes mantener al menos una cuenta.");
+  state.accounts = list.filter((a) => a.id !== accountId);
+  if (state.activeAccount.id === accountId) {
+    state.activeAccount = state.accounts[0];
+  }
+  saveBrowserState(state);
+  return state;
+}
+
+export async function cancelLaunch(): Promise<void> {
+  if (isTauri()) {
+    await invoke<void>("cancel_launch");
+  }
+}
+
+export async function killGame(): Promise<void> {
+  if (isTauri()) {
+    await invoke<void>("kill_game");
+    return;
+  }
+  throw new Error("No hay ningún proceso de Minecraft en ejecución en modo vista previa.");
+}
+
 export async function installUpdate(updateInfo: UpdateInfo): Promise<void> {
   if (isTauri()) {
     await invoke<void>("install_update", { updateInfo });
@@ -600,6 +692,7 @@ export async function subscribeLauncherEvents(
   onProgress: ProgressCallback,
   onUpdateProgress?: ProgressCallback,
   onCrash?: (report: CrashReport) => void,
+  onGameRunning?: (running: boolean) => void,
 ): Promise<UnlistenFn> {
   if (isTauri()) {
     const unLog = await listen<LogEvent>("amora://log", (e) => onLog(e.payload));
@@ -614,11 +707,15 @@ export async function subscribeLauncherEvents(
     const unCrash = onCrash
       ? await listen<CrashReport>("amora://crash", (e) => onCrash(e.payload))
       : () => {};
+    const unRunning = onGameRunning
+      ? await listen<boolean>("amora://game-running", (e) => onGameRunning(e.payload))
+      : () => {};
     return () => {
       unLog();
       unProg();
       unUpd();
       unCrash();
+      unRunning();
     };
   }
   browserLogListeners.add(onLog);
